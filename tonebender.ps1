@@ -16,7 +16,8 @@
 param(
     [Parameter(Mandatory)]
     [string]$ProfilePath,
-    [string]$DriverPath = ""
+    [string]$DriverPath = "",
+    [switch]$FilterDrivers
 )
 
 $ErrorActionPreference = "Stop"
@@ -163,11 +164,27 @@ try {
     Set-PEExecutionPolicy -MountDir $mountDir -Policy "Bypass" -Verbose:$VerbosePreference
     Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message "ExecutionPolicy set to Bypass" -Status "success"
 
-    # --- OEM Drivers ---
+    # --- OEM Drivers (per-INF, partial failures tolerated) ---
     if ($DriverPath -ne "") {
-        Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message "Adding OEM drivers from: $DriverPath" -Status "info"
-        Add-PEDrivers -MountDir $profile.workDir -DriverPath $DriverPath -Verbose:$VerbosePreference
-        Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message "OEM drivers added" -Status "success"
+        $filterLabel = if ($FilterDrivers) { "WinPE-relevant classes only" } else { "all" }
+        Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message "Adding OEM drivers from: $DriverPath (filter: $filterLabel)" -Status "info"
+
+        $drvSummary = Add-PEDrivers -MountDir $profile.workDir -DriverPath $DriverPath `
+            -FilterForPE:$FilterDrivers -LogDir (Join-Path $profile.workDir "logs") -Verbose:$VerbosePreference
+
+        $drvMsg = "Drivers: $($drvSummary.Injected)/$($drvSummary.Attempted) added"
+        if ($drvSummary.FilteredOut -gt 0) {
+            $drvMsg += ", $($drvSummary.FilteredOut) filtered out"
+        }
+        if ($drvSummary.Failed -gt 0) {
+            $drvMsg += ", $($drvSummary.Failed) failed: $($drvSummary.FailedInfs -join ', ')"
+            Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message $drvMsg -Status "warn"
+            if ($drvSummary.LogDir) {
+                Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message "DISM logs saved to: $($drvSummary.LogDir)" -Status "warn"
+            }
+        } else {
+            Write-BuildLog -Step 7 -Total $TOTAL_STEPS -Message $drvMsg -Status "success"
+        }
     }
 
     # --- Inject files into WIM ---

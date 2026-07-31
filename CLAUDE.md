@@ -49,7 +49,7 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 | Service | Responsibility |
 |---|---|
 | `DiskService` | USB detection (WMI), diskpart partitioning, **Disk 0 hard refusal**, removable vs fixed-disk format paths (Portable SSD / 4Kn handling), robocopy deploy |
-| `WindowsImageService` | `Mount-DiskImage`, `DISM /Get-WimInfo` (en+ja parser), `/Export-Image` with progress regex, single-mount WIM customization (drivers + unattend.xml + SetupComplete.cmd) |
+| `WindowsImageService` | `Mount-DiskImage`, `DISM /Get-WimInfo` (en+ja parser), `/Export-Image` with progress regex, single-mount WIM customization (drivers + unattend.xml + SetupComplete.cmd), PE-specific driver injection (`InjectPeDriversIntoWimAsync`: ClassGuid filter + per-INF partial-failure tolerance) |
 | `PowerShellService` | Spawn `tonebender.ps1`, parse stdout JSON lines into `BuildProgress`, kill process tree on cancel |
 | `ProfileService` / `AutopilotService` | Read/write `Profiles/*.json` and `autopilot.json` (camelCase) |
 
@@ -64,7 +64,7 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 |---|---|
 | `Environment.psm1` | ADK registry detection, PATH/`WADROOT`/`WinPERoot` setup, admin check, `Write-BuildLog` (JSON progress emitter) |
 | `WorkSpace.psm1` | `copype.cmd` workspace creation, `Mount-PEImage` / `Dismount-PEImage`, `Copy-ToWIM` |
-| `Packages.psm1` | `DISM /Add-Package` (auto-detects matching `<pkg>_<lang>.cab` language packs), `Set-AllIntl` / `Set-InputLocale` / `Set-LayeredDriver` / `Set-TimeZone`, **offline registry hive load** to set ExecutionPolicy=Bypass, `Add-PEDrivers` |
+| `Packages.psm1` | `DISM /Add-Package` (auto-detects matching `<pkg>_<lang>.cab` language packs), `Set-AllIntl` / `Set-InputLocale` / `Set-LayeredDriver` / `Set-TimeZone`, **offline registry hive load** to set ExecutionPolicy=Bypass, `Add-PEDrivers` (per-INF injection, optional WinPE ClassGuid filter, partial-failure tolerance, DISM log salvage) |
 | `Image.psm1` | `MakeWinPEMedia.cmd /ISO` (sets `ErrorActionPreference=Continue` since oscdimg writes progress to stderr) |
 
 ### Profiles (`Profiles/`)
@@ -102,6 +102,7 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 - **Don't use `StandardOutput.EndOfStream`** when reading DISM progress — synchronous blocking property freezes the UI thread on slow USB writes. Use `ReadLineAsync()` (see `WindowsImageService.ExportEditionAsync`).
 - **WIM customization uses a single mount**: unattend.xml + SetupComplete.cmd are injected together in one `Mount-Wim` / `Unmount-Wim` cycle.
 - **WinPE registry tweaks via offline hive load**: `Set-PEExecutionPolicy` calls `reg load` against `$MountDir\Windows\System32\config\SOFTWARE`; `[gc]::Collect()` + sleep before `reg unload` to release file handles.
+- **PE driver injection is per-INF and tolerates partial failures**: WinPE's reduced inbox INF set (`<mount>\Windows\INF`) can make individual INFs fail with `ERROR_INVALID_DATA` (missing `Include=`/`Needs=` references) even though the same package installs fine into a full Windows image. `Add-PEDrivers` (PS) and `InjectPeDriversIntoWimAsync` (C#) loop INF-by-INF, record failures, salvage `setupapi.offline.log` + `dism.log` to `<workspace>\logs\` before unmount, and only throw when *every* INF fails. Both also implement the same WinPE ClassGuid allow-list filter (storage/network/USB/input/chipset + System; extension INFs excluded) — keep the two lists in sync. **Image Prep (full Windows WIM) deliberately keeps the strict `/Add-Driver /Recurse` fail-fast path** (`InjectDriversIntoWimAsync`) — do not merge the two.
 
 ## Key Design Patterns
 
@@ -124,6 +125,8 @@ dotnet run --project src/ToneBenderController/ToneBenderController.csproj
 # PowerShell engine direct (must run as Administrator):
 .\tonebender.ps1 -ProfilePath ".\Profiles\default.json"
 .\tonebender.ps1 -ProfilePath ".\Profiles\default.json" -DriverPath "C:\Drivers" -Verbose
+# -FilterDrivers: inject only WinPE-relevant driver classes (GUI default: ON)
+.\tonebender.ps1 -ProfilePath ".\Profiles\default.json" -DriverPath "C:\Drivers" -FilterDrivers
 ```
 
 ## Profile JSON Structure

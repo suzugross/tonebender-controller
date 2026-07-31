@@ -220,6 +220,170 @@ public class WindowsImageService : IWindowsImageService
         }
     }
 
+    public async Task<PeDriverInjectionResult> InjectPeDriversIntoWimAsync(
+        string wimPath, string driverPath, bool filterForPe, string? salvageLogDir = null,
+        IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        if (!File.Exists(wimPath))
+            throw new FileNotFoundException("WIM file not found.", wimPath);
+        if (!Directory.Exists(driverPath))
+            throw new DirectoryNotFoundException($"Driver directory not found: {driverPath}");
+
+        var allInfs = Directory.GetFiles(driverPath, "*.inf", SearchOption.AllDirectories);
+        if (allInfs.Length == 0)
+            throw new InvalidOperationException($"No .inf files found under: {driverPath}");
+
+        // ── Classify (before mounting — no point mounting for an empty set) ──
+        var targets = new List<string>();
+        int filteredOut = 0;
+        if (filterForPe)
+        {
+            foreach (var inf in allInfs)
+            {
+                if (PeDriverFilter.GetExclusionReason(inf) is null)
+                    targets.Add(inf);
+                else
+                    filteredOut++;
+            }
+            progress?.Report($"Driver filter: {targets.Count}/{allInfs.Length} INFs kept for WinPE.");
+        }
+        else
+        {
+            targets.AddRange(allInfs);
+        }
+
+        if (targets.Count == 0)
+        {
+            progress?.Report("No WinPE-relevant drivers found — nothing to inject.");
+            return new PeDriverInjectionResult
+            {
+                Total = allInfs.Length,
+                FilteredOut = filteredOut,
+                Attempted = 0,
+                Injected = 0
+            };
+        }
+
+        // Temporary mount directory on LOCAL disk (DISM requires local NTFS).
+        string mountDir = Path.Combine(
+            Path.GetTempPath(),
+            "_drvmount_" + Path.GetRandomFileName());
+        Directory.CreateDirectory(mountDir);
+
+        try
+        {
+            await RunProcessAsync("dism.exe", "/Cleanup-Wim", timeoutMs: 30_000);
+
+            progress?.Report("Mounting WIM for driver injection...");
+            ct.ThrowIfCancellationRequested();
+
+            var (mountExit, mountOut, mountErr) = await RunProcessAsync(
+                "dism.exe",
+                $"/Mount-Wim /WimFile:\"{wimPath}\" /Index:1 /MountDir:\"{mountDir}\"",
+                timeoutMs: 120_000);
+
+            if (mountExit != 0)
+                throw new InvalidOperationException(
+                    $"DISM /Mount-Wim failed (exit code {mountExit}):\n{mountOut}\n{mountErr}");
+
+            // ── Inject per INF (continue on failure) ──
+            var failedInfs = new List<string>();
+            int injected = 0;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string infName = Path.GetFileName(targets[i]);
+                progress?.Report($"[{i + 1}/{targets.Count}] Adding driver: {infName}");
+
+                var (drvExit, _, _) = await RunProcessAsync(
+                    "dism.exe",
+                    $"/Image:\"{mountDir}\" /Add-Driver /Driver:\"{targets[i]}\"",
+                    timeoutMs: 300_000);
+
+                if (drvExit != 0)
+                    failedInfs.Add(infName);
+                else
+                    injected++;
+            }
+
+            // ── Salvage DISM logs before unmount deletes setupapi.offline.log ──
+            string? salvaged = null;
+            if (failedInfs.Count > 0 && !string.IsNullOrEmpty(salvageLogDir))
+            {
+                try
+                {
+                    Directory.CreateDirectory(salvageLogDir);
+                    string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+                    string setupApiLog = Path.Combine(mountDir, "Windows", "inf", "setupapi.offline.log");
+                    if (File.Exists(setupApiLog))
+                        File.Copy(setupApiLog,
+                            Path.Combine(salvageLogDir, $"setupapi.offline_{stamp}.log"), overwrite: true);
+
+                    string dismLog = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                        "Logs", "DISM", "dism.log");
+                    if (File.Exists(dismLog))
+                        File.Copy(dismLog,
+                            Path.Combine(salvageLogDir, $"dism_{stamp}.log"), overwrite: true);
+
+                    salvaged = salvageLogDir;
+                    progress?.Report($"DISM logs saved to: {salvageLogDir}");
+                }
+                catch { /* salvage is best-effort */ }
+            }
+
+            if (injected == 0)
+                throw new InvalidOperationException(
+                    $"All driver INFs failed to inject ({failedInfs.Count} failures)." +
+                    (salvaged is not null ? $"\nLogs: {salvaged}" : ""));
+
+            // ── Unmount with commit ──
+            progress?.Report("Unmounting WIM (commit)...");
+            ct.ThrowIfCancellationRequested();
+
+            var (unmountExit, unmountOut, unmountErr) = await RunProcessAsync(
+                "dism.exe",
+                $"/Unmount-Wim /MountDir:\"{mountDir}\" /Commit",
+                timeoutMs: 600_000);
+
+            if (unmountExit != 0)
+                throw new InvalidOperationException(
+                    $"DISM /Unmount-Wim failed (exit code {unmountExit}):\n{unmountOut}\n{unmountErr}");
+
+            progress?.Report("Driver injection complete.");
+
+            return new PeDriverInjectionResult
+            {
+                Total = allInfs.Length,
+                FilteredOut = filteredOut,
+                Attempted = targets.Count,
+                Injected = injected,
+                FailedInfs = failedInfs,
+                SalvagedLogDir = salvaged
+            };
+        }
+        catch
+        {
+            // Best-effort discard unmount on failure
+            try
+            {
+                await RunProcessAsync(
+                    "dism.exe",
+                    $"/Unmount-Wim /MountDir:\"{mountDir}\" /Discard",
+                    timeoutMs: 60_000);
+            }
+            catch { /* swallow */ }
+
+            throw;
+        }
+        finally
+        {
+            try { if (Directory.Exists(mountDir)) Directory.Delete(mountDir, true); }
+            catch { /* swallow */ }
+        }
+    }
+
     public async Task CustomizeWimAsync(
         string wimPath, string? unattendXml, string? setupCompleteCmd,
         IProgress<string>? progress = null, CancellationToken ct = default)

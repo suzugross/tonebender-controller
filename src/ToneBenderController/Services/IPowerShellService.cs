@@ -10,8 +10,13 @@ public interface IPowerShellService
     /// <summary>Root directory containing tonebender.ps1 and Profiles/.</summary>
     string ScriptDir { get; }
 
-    /// <summary>Run the WinPE build script with the specified profile.</summary>
+    /// <summary>
+    /// Run the WinPE build script with the specified profile.
+    /// When <paramref name="filterDrivers"/> is true and a driver path is given,
+    /// -FilterDrivers is passed so only WinPE-relevant driver classes are injected.
+    /// </summary>
     Task RunBuildAsync(string profilePath, string? driverPath = null,
+        bool filterDrivers = true,
         IProgress<BuildProgress>? progress = null, CancellationToken ct = default);
 
     /// <summary>Regenerate a WinPE ISO from an existing workspace (Driver-only mode).</summary>

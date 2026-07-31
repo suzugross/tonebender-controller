@@ -549,11 +549,16 @@ public partial class MainViewModel : ObservableObject
             ? $"  ISO will be regenerated at: {isoPath}\n"
             : "  ISO: (not regenerated)\n";
 
+        string filterLine = vm.FilterDriversForPe
+            ? "  Filter:    WinPE-relevant classes only\n"
+            : "  Filter:    (off — all drivers)\n";
+
         var result = MessageBox.Show(
             $"Apply OEM drivers to existing PE:\n" +
             $"  Workspace: {vm.WorkspacePath}\n" +
             $"  boot.wim:  {bootWim}\n" +
             $"  Drivers:   {vm.DriverDirectory}\n" +
+            filterLine +
             isoLine +
             $"\nContinue?",
             "Confirm Driver Injection",
@@ -574,10 +579,25 @@ public partial class MainViewModel : ObservableObject
                 vm.ReportExternalProgress(msg, "info");
             });
 
-            await _imageService.InjectDriversIntoWimAsync(
-                bootWim, vm.DriverDirectory, driverProgress, ct);
+            var injection = await _imageService.InjectPeDriversIntoWimAsync(
+                bootWim, vm.DriverDirectory, vm.FilterDriversForPe,
+                Path.Combine(vm.WorkspacePath, "logs"),
+                driverProgress, ct);
 
-            vm.ReportExternalProgress("Driver injection complete.", "success", 60);
+            string summary = $"Drivers: {injection.Injected}/{injection.Attempted} added";
+            if (injection.FilteredOut > 0)
+                summary += $", {injection.FilteredOut} filtered out";
+            if (injection.Failed > 0)
+            {
+                summary += $", {injection.Failed} failed: {string.Join(", ", injection.FailedInfs)}";
+                vm.ReportExternalProgress(summary, "warn", 60);
+                if (injection.SalvagedLogDir is not null)
+                    vm.ReportExternalProgress($"DISM logs saved to: {injection.SalvagedLogDir}", "warn");
+            }
+            else
+            {
+                vm.ReportExternalProgress(summary, "success", 60);
+            }
 
             if (vm.DriverRegenerateIso)
             {
@@ -605,11 +625,23 @@ public partial class MainViewModel : ObservableObject
                 : "Drivers applied.";
 
             string isoMsg = vm.DriverRegenerateIso ? $"\n\nISO: {isoPath}" : "";
-            MessageBox.Show(
-                $"OEM drivers applied to boot.wim successfully.{isoMsg}",
-                "Driver Injection Complete",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            if (injection.Failed > 0)
+            {
+                MessageBox.Show(
+                    $"Drivers applied to boot.wim with partial failures.\n\n{summary}\n\n" +
+                    $"DISM logs: {injection.SalvagedLogDir ?? "(not saved)"}{isoMsg}",
+                    "Driver Injection Complete (with warnings)",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            else
+            {
+                MessageBox.Show(
+                    $"OEM drivers applied to boot.wim successfully.\n\n{summary}{isoMsg}",
+                    "Driver Injection Complete",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
         }
         catch (OperationCanceledException)
         {

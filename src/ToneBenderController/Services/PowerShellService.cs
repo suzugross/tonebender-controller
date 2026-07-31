@@ -23,6 +23,7 @@ public class PowerShellService : IPowerShellService
     public async Task RunBuildAsync(
         string profilePath,
         string? driverPath = null,
+        bool filterDrivers = true,
         IProgress<BuildProgress>? progress = null,
         CancellationToken ct = default)
     {
@@ -30,7 +31,11 @@ public class PowerShellService : IPowerShellService
 
         var args = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -ProfilePath \"{profilePath}\"";
         if (!string.IsNullOrEmpty(driverPath))
+        {
             args += $" -DriverPath \"{driverPath}\"";
+            if (filterDrivers)
+                args += " -FilterDrivers";
+        }
 
         await RunPsScriptAsync(args, progress, ct);
     }

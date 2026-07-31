@@ -67,6 +67,13 @@ public partial class WinPeBuildViewModel : ObservableObject
     [ObservableProperty]
     private string _driverDirectory = "";
 
+    /// <summary>
+    /// Inject only WinPE-relevant driver classes (storage/network/USB/input/chipset)
+    /// into boot.wim. Applies to PE builds only — Image Prep is unaffected.
+    /// </summary>
+    [ObservableProperty]
+    private bool _filterDriversForPe = true;
+
     // ── BuildOnly: output folder + ISO toggle ──
     [ObservableProperty]
     private string _buildOutputDirectory = "";
@@ -231,7 +238,8 @@ public partial class WinPeBuildViewModel : ObservableObject
             }
 
             string? driverPath = string.IsNullOrEmpty(DriverDirectory) ? null : DriverDirectory;
-            await _psService.RunBuildAsync(profilePath, driverPath, progress, _buildCts.Token);
+            await _psService.RunBuildAsync(
+                profilePath, driverPath, FilterDriversForPe, progress, _buildCts.Token);
 
             BuildProgress = 100;
             BuildStatus = "Build complete!";
