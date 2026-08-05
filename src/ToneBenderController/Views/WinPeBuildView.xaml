@@ -293,6 +293,12 @@
                        Foreground="{StaticResource BrTextGray}"
                        TextWrapping="Wrap"
                        Margin="0,4,0,0" />
+            <CheckBox IsChecked="{Binding InjectDriversIntoInstallWim}"
+                      FontFamily="Segoe UI" FontSize="12"
+                      Margin="0,8,0,0">
+                <TextBlock Text="Also inject drivers into install.wim (all editions, before split — strict, any failure aborts)"
+                           FontFamily="Segoe UI" FontSize="12" TextWrapping="Wrap" />
+            </CheckBox>
         </StackPanel>
 
         <!-- OEM Drivers (Full / BuildOnly / DriverOnly / InstallerDeploy) -->

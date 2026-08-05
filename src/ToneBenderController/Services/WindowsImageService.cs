@@ -161,7 +161,8 @@ public class WindowsImageService : IWindowsImageService
 
     public async Task InjectDriversIntoWimAsync(
         string wimPath, string driverPath,
-        IProgress<string>? progress = null, CancellationToken ct = default)
+        IProgress<string>? progress = null, CancellationToken ct = default,
+        int imageIndex = 1)
     {
         if (!File.Exists(wimPath))
             throw new FileNotFoundException("WIM file not found.", wimPath);
@@ -180,14 +181,13 @@ public class WindowsImageService : IWindowsImageService
             // Clean up any stale DISM mounts before proceeding
             await RunProcessAsync("dism.exe", "/Cleanup-Wim", timeoutMs: 30_000);
 
-            // Mount WIM (index 1 — exported WIM always has a single index)
-            progress?.Report("Mounting WIM for driver injection...");
+            progress?.Report($"Mounting WIM (index {imageIndex}) for driver injection...");
             ct.ThrowIfCancellationRequested();
 
             var (mountExit, mountOut, mountErr) = await RunProcessAsync(
                 "dism.exe",
-                $"/Mount-Wim /WimFile:\"{wimPath}\" /Index:1 /MountDir:\"{mountDir}\"",
-                timeoutMs: 120_000);
+                $"/Mount-Wim /WimFile:\"{wimPath}\" /Index:{imageIndex} /MountDir:\"{mountDir}\"",
+                timeoutMs: 300_000);
 
             if (mountExit != 0)
                 throw new InvalidOperationException(
@@ -200,7 +200,7 @@ public class WindowsImageService : IWindowsImageService
             var (drvExit, drvOut, drvErr) = await RunProcessAsync(
                 "dism.exe",
                 $"/Image:\"{mountDir}\" /Add-Driver /Driver:\"{driverPath}\" /Recurse",
-                timeoutMs: 300_000);
+                timeoutMs: 900_000);
 
             if (drvExit != 0)
                 throw new InvalidOperationException(

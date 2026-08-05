@@ -41,7 +41,7 @@ Single tab with a Mode ComboBox at top. `MainViewModel.DispatchWinPeAsync` dispa
 | `PartitionOnly` | diskpart only — produces WINPE[+WININST]+DATA layout with `[IMAGE]\` and `capture-config.json` template on DATA | USB drive |
 | `BuildOnly` | Build PE workspace into a user-specified folder. ISO generation is opt-in (default OFF). Profile overrides applied via temp JSON in `%TEMP%`. | Profile + output folder |
 | `DriverOnly` | DISM-mount existing `<workspace>\media\sources\boot.wim`, inject drivers, optionally regenerate ISO via `regenerate-pe-iso.ps1`. ISO regen default OFF. **Workspace input only — USB-only PEs are out of scope.** | Workspace folder + driver folder |
-| `InstallerDeploy` | Windows installer ISO → local NTFS staging (kept for redeploys) → drivers into `boot.wim` index 1+2 (per-INF, PE filter) → `install.wim` > 4 GB split to `.swm` → robocopy `/MIR` onto the WININST partition. install.wim itself gets NO drivers. | USB with WININST partition + installer ISO + (optional) drivers |
+| `InstallerDeploy` | Windows installer ISO → local NTFS staging (kept for redeploys) → drivers into `boot.wim` index 1+2 (per-INF, PE filter) → optional strict `/Recurse` driver injection into every `install.wim` edition (opt-in checkbox, pre-split, WIM only — esd is rejected) → `install.wim` > 4 GB split to `.swm` → robocopy `/MIR` onto the WININST partition. | USB with WININST partition + installer ISO + (optional) drivers |
 
 Full / PartitionOnly can optionally create a **WININST partition** (FAT32, default 8192 MB, between WINPE and DATA) that `InstallerDeploy` targets (located by volume label via WMI).
 

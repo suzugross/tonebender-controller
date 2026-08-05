@@ -104,6 +104,13 @@ public partial class WinPeBuildViewModel : ObservableObject
     [ObservableProperty]
     private string _stagingDirectory = "";
 
+    /// <summary>
+    /// Also inject drivers into every install.wim edition (strict /Recurse,
+    /// no class filter — full Windows accepts all driver classes).
+    /// </summary>
+    [ObservableProperty]
+    private bool _injectDriversIntoInstallWim;
+
     public WinPeBuildViewModel(
         IProfileService profileService,
         IPowerShellService psService,

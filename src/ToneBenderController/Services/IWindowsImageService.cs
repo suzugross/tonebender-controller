@@ -23,10 +23,12 @@ public interface IWindowsImageService
 
     /// <summary>
     /// Mount a WIM, inject OEM drivers via DISM /Add-Driver /Recurse, then unmount with commit.
-    /// Used for full Windows images (Image Prep) — any driver failure aborts.
+    /// Used for full Windows images (Image Prep, installer install.wim) —
+    /// any driver failure aborts. <paramref name="imageIndex"/> selects the edition.
     /// </summary>
     Task InjectDriversIntoWimAsync(string wimPath, string driverPath,
-        IProgress<string>? progress = null, CancellationToken ct = default);
+        IProgress<string>? progress = null, CancellationToken ct = default,
+        int imageIndex = 1);
 
     /// <summary>
     /// WinPE variant of driver injection: optionally filters INFs to

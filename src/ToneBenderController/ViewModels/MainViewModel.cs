@@ -763,7 +763,10 @@ public partial class MainViewModel : ObservableObject
         string driverLine = string.IsNullOrEmpty(vm.DriverDirectory)
             ? "  Drivers:  (none)\n"
             : $"  Drivers:  {vm.DriverDirectory} -> boot.wim index 1+2 " +
-              $"({(vm.FilterDriversForPe ? "WinPE-relevant classes only" : "all classes")})\n";
+              $"({(vm.FilterDriversForPe ? "WinPE-relevant classes only" : "all classes")})\n" +
+              (vm.InjectDriversIntoInstallWim
+                  ? "            + install.wim all editions (strict, no filter)\n"
+                  : "");
 
         var result = MessageBox.Show(
             $"Deploy Windows installer to WININST ({winInstLetter}:) on " +
@@ -849,11 +852,41 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
-            // ── Split install.wim if it exceeds the FAT32 file limit ──
             const long Fat32MaxFile = 4294967295; // 4 GiB - 1
             string installWim = Path.Combine(sourcesDir, "install.wim");
             string installEsd = Path.Combine(sourcesDir, "install.esd");
 
+            // ── Optional: inject drivers into install.wim (before split) ──
+            // Full Windows accepts all driver classes → strict /Recurse, no filter.
+            if (!string.IsNullOrEmpty(vm.DriverDirectory) && vm.InjectDriversIntoInstallWim)
+            {
+                if (!File.Exists(installWim))
+                    throw new InvalidOperationException(
+                        File.Exists(installEsd)
+                            ? "install.esd cannot be DISM-serviced for driver injection. " +
+                              "Use a WIM-based installer ISO or uncheck the install.wim option."
+                            : $"install.wim not found: {installWim}");
+
+                var editions = await _imageService.GetWimEditionsAsync(installWim);
+                for (int i = 0; i < editions.Count; i++)
+                {
+                    var edition = editions[i];
+                    vm.ReportExternalProgress(
+                        $"Injecting drivers into install.wim index {edition.Index} " +
+                        $"({edition.Name}) [{i + 1}/{editions.Count}]...", "info",
+                        45 + 10 * i / Math.Max(1, editions.Count));
+
+                    await _imageService.InjectDriversIntoWimAsync(
+                        installWim, vm.DriverDirectory, progress, ct,
+                        imageIndex: edition.Index);
+                }
+                vm.ReportExternalProgress(
+                    $"install.wim: drivers injected into {editions.Count} edition(s).",
+                    "success", 55);
+                summaries.Add($"install.wim: drivers injected into {editions.Count} edition(s)");
+            }
+
+            // ── Split install.wim if it exceeds the FAT32 file limit ──
             if (File.Exists(installWim))
             {
                 if (new FileInfo(installWim).Length > Fat32MaxFile)
