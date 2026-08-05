@@ -33,11 +33,21 @@ public interface IWindowsImageService
     /// WinPE-relevant device classes, injects one INF at a time, and tolerates
     /// partial failures (only throws when every INF fails). On failure,
     /// setupapi.offline.log / dism.log are copied to <paramref name="salvageLogDir"/>
-    /// before unmount.
+    /// before unmount. <paramref name="imageIndex"/> selects the WIM index
+    /// (installer boot.wim: 1 = WinPE, 2 = Windows Setup).
     /// </summary>
     Task<PeDriverInjectionResult> InjectPeDriversIntoWimAsync(
-        string wimPath, string driverPath, bool filterForPe, string? salvageLogDir = null,
+        string wimPath, string driverPath, bool filterForPe, int imageIndex = 1,
+        string? salvageLogDir = null,
         IProgress<string>? progress = null, CancellationToken ct = default);
+
+    /// <summary>
+    /// Split a WIM into ≤ <paramref name="fileSizeMB"/> SWM chunks via
+    /// DISM /Split-Image (FAT32 4 GB file limit workaround). The source WIM
+    /// is left in place — the caller decides whether to delete it.
+    /// </summary>
+    Task SplitImageAsync(string wimPath, string swmPath, int fileSizeMB,
+        IProgress<int>? progress = null, CancellationToken ct = default);
 
     /// <summary>
     /// Mount a WIM, inject unattend.xml and/or registry entries, then unmount with commit.

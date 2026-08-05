@@ -76,13 +76,36 @@ public class WindowsImageService : IWindowsImageService
         if (!string.IsNullOrEmpty(destDir))
             Directory.CreateDirectory(destDir);
 
+        await RunDismWithProgressAsync(
+            $"/Export-Image /SourceImageFile:\"{sourceWimPath}\" " +
+            $"/SourceIndex:{sourceIndex} " +
+            $"/DestinationImageFile:\"{destinationWimPath}\" " +
+            $"/Compress:max",
+            "/Export-Image", progress, ct);
+    }
+
+    public async Task SplitImageAsync(
+        string wimPath, string swmPath, int fileSizeMB,
+        IProgress<int>? progress = null, CancellationToken ct = default)
+    {
+        if (!File.Exists(wimPath))
+            throw new FileNotFoundException("WIM file not found.", wimPath);
+
+        await RunDismWithProgressAsync(
+            $"/Split-Image /ImageFile:\"{wimPath}\" " +
+            $"/SWMFile:\"{swmPath}\" /FileSize:{fileSizeMB}",
+            "/Split-Image", progress, ct);
+    }
+
+    /// <summary>Run DISM, reporting "[ 58.3% ]"-style stdout progress as 0-100.</summary>
+    private static async Task RunDismWithProgressAsync(
+        string arguments, string operationName,
+        IProgress<int>? progress, CancellationToken ct)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = "dism.exe",
-            Arguments = $"/Export-Image /SourceImageFile:\"{sourceWimPath}\" " +
-                        $"/SourceIndex:{sourceIndex} " +
-                        $"/DestinationImageFile:\"{destinationWimPath}\" " +
-                        $"/Compress:max",
+            Arguments = arguments,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = false,
@@ -131,7 +154,7 @@ public class WindowsImageService : IWindowsImageService
 
         if (process.ExitCode != 0)
             throw new InvalidOperationException(
-                $"DISM /Export-Image failed (exit code {process.ExitCode}).");
+                $"DISM {operationName} failed (exit code {process.ExitCode}).");
 
         progress?.Report(100);
     }
@@ -221,7 +244,8 @@ public class WindowsImageService : IWindowsImageService
     }
 
     public async Task<PeDriverInjectionResult> InjectPeDriversIntoWimAsync(
-        string wimPath, string driverPath, bool filterForPe, string? salvageLogDir = null,
+        string wimPath, string driverPath, bool filterForPe, int imageIndex = 1,
+        string? salvageLogDir = null,
         IProgress<string>? progress = null, CancellationToken ct = default)
     {
         if (!File.Exists(wimPath))
@@ -274,12 +298,12 @@ public class WindowsImageService : IWindowsImageService
         {
             await RunProcessAsync("dism.exe", "/Cleanup-Wim", timeoutMs: 30_000);
 
-            progress?.Report("Mounting WIM for driver injection...");
+            progress?.Report($"Mounting WIM (index {imageIndex}) for driver injection...");
             ct.ThrowIfCancellationRequested();
 
             var (mountExit, mountOut, mountErr) = await RunProcessAsync(
                 "dism.exe",
-                $"/Mount-Wim /WimFile:\"{wimPath}\" /Index:1 /MountDir:\"{mountDir}\"",
+                $"/Mount-Wim /WimFile:\"{wimPath}\" /Index:{imageIndex} /MountDir:\"{mountDir}\"",
                 timeoutMs: 120_000);
 
             if (mountExit != 0)
@@ -293,7 +317,7 @@ public class WindowsImageService : IWindowsImageService
             {
                 ct.ThrowIfCancellationRequested();
                 string infName = Path.GetFileName(targets[i]);
-                progress?.Report($"[{i + 1}/{targets.Count}] Adding driver: {infName}");
+                progress?.Report($"[{i + 1}/{targets.Count}] Adding driver (index {imageIndex}): {infName}");
 
                 var (drvExit, _, _) = await RunProcessAsync(
                     "dism.exe",

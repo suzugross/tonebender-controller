@@ -92,12 +92,23 @@ public class DiskService : IDiskService
         if (diskNumber == 0)
             throw new InvalidOperationException("Cannot partition system disk (Disk 0).");
 
+        // FAT32 native format limit: Windows cannot format FAT32 volumes > 32 GB.
+        if (config.IncludeWinInst && config.WinInstSizeMB is < 512 or > 32768)
+            throw new ArgumentOutOfRangeException(nameof(config),
+                "WININST size must be between 512 and 32768 MB (FAT32 format limit).");
+
         progress?.Report("Finding available drive letters...");
         var usedLetters = new HashSet<char>(
             DriveInfo.GetDrives().Select(d => d.Name[0]));
 
         char winPeLetter = FindAvailableLetter(['P', 'S', 'T', 'U'], usedLetters);
         usedLetters.Add(winPeLetter);
+        char? winInstLetter = null;
+        if (config.IncludeWinInst)
+        {
+            winInstLetter = FindAvailableLetter(['Q', 'V', 'W', 'X'], usedLetters);
+            usedLetters.Add(winInstLetter.Value);
+        }
         char dataLetter = FindAvailableLetter(['R', 'Y', 'Z', 'N'], usedLetters);
 
         // Disable automount to prevent Windows from locking partitions during format
@@ -112,7 +123,7 @@ public class DiskService : IDiskService
                 // sector size issues. Use diskpart only for partitioning + letter assignment,
                 // then format via PowerShell Format-Volume which handles 4Kn/512e properly.
                 string script = BuildPartitionScriptNoFormat(diskNumber, config,
-                    winPeLetter, dataLetter);
+                    winPeLetter, winInstLetter, dataLetter);
 
                 var (exitCode, output) = await RunDiskpartScriptAsync(script);
                 if (exitCode != 0 || HasDiskpartError(output))
@@ -128,6 +139,12 @@ public class DiskService : IDiskService
                 progress?.Report("Formatting WINPE (FAT32)...");
                 await FormatVolumeAsync(winPeLetter, "FAT32", "WINPE");
 
+                if (winInstLetter is not null)
+                {
+                    progress?.Report("Formatting WININST (FAT32)...");
+                    await FormatVolumeAsync(winInstLetter.Value, "FAT32", "WININST");
+                }
+
                 progress?.Report("Formatting DATA (NTFS)...");
                 await FormatVolumeAsync(dataLetter, "NTFS", "DATA");
             }
@@ -135,7 +152,7 @@ public class DiskService : IDiskService
             {
                 // Removable disks (USB flash): diskpart format works fine.
                 string script = BuildPartitionScript(diskNumber, config,
-                    winPeLetter, dataLetter);
+                    winPeLetter, winInstLetter, dataLetter);
 
                 var (exitCode, output) = await RunDiskpartScriptAsync(script);
                 if (exitCode != 0 || HasDiskpartError(output))
@@ -172,6 +189,7 @@ public class DiskService : IDiskService
         {
             Success = true,
             WinPeLetter = winPeLetter,
+            WinInstLetter = winInstLetter,
             DataLetter = dataLetter
         };
     }
@@ -232,10 +250,11 @@ public class DiskService : IDiskService
 
     private static string BuildPartitionScript(
         int diskNumber, UsbPartitionConfig config,
-        char winPeLetter, char dataLetter)
+        char winPeLetter, char? winInstLetter, char dataLetter)
     {
         // Removable media (USB flash): MBR, auto-initialized by "create partition".
         // diskpart format works reliably on removable media.
+        // Partition order: WINPE → [WININST] → DATA (WINPE stays partition 1 = active).
         var lines = new List<string>
         {
             $"select disk {diskNumber}",
@@ -244,19 +263,30 @@ public class DiskService : IDiskService
             $"create partition primary size={config.WinPeSizeMB}",
             "format quick fs=fat32 label=WINPE",
             $"assign letter={winPeLetter}",
+        };
+
+        if (winInstLetter is not null)
+        {
+            lines.Add($"create partition primary size={config.WinInstSizeMB}");
+            lines.Add("format quick fs=fat32 label=WININST");
+            lines.Add($"assign letter={winInstLetter}");
+        }
+
+        lines.AddRange(
+        [
             "create partition primary",
             "format quick fs=ntfs label=DATA",
             $"assign letter={dataLetter}",
             "exit",
             ""
-        };
+        ]);
 
         return string.Join("\r\n", lines);
     }
 
     private static string BuildPartitionScriptNoFormat(
         int diskNumber, UsbPartitionConfig config,
-        char winPeLetter, char dataLetter)
+        char winPeLetter, char? winInstLetter, char dataLetter)
     {
         // Fixed media (portable SSD): GPT + create/assign only (no format).
         // Format is handled separately via PowerShell Format-Volume.
@@ -268,11 +298,21 @@ public class DiskService : IDiskService
             "convert gpt",
             $"create partition primary size={config.WinPeSizeMB}",
             $"assign letter={winPeLetter}",
+        };
+
+        if (winInstLetter is not null)
+        {
+            lines.Add($"create partition primary size={config.WinInstSizeMB}");
+            lines.Add($"assign letter={winInstLetter}");
+        }
+
+        lines.AddRange(
+        [
             "create partition primary",
             $"assign letter={dataLetter}",
             "exit",
             ""
-        };
+        ]);
 
         return string.Join("\r\n", lines);
     }
@@ -353,21 +393,62 @@ public class DiskService : IDiskService
         File.WriteAllText(configPath, json);
     }
 
-    public async Task<bool> DeployWinPeAsync(
+    public Task<bool> DeployWinPeAsync(
         string mediaSourceDir, char winPeDriveLetter, IProgress<string>? progress = null)
-    {
-        if (!Directory.Exists(mediaSourceDir))
-            throw new DirectoryNotFoundException(
-                $"WinPE media directory not found: {mediaSourceDir}");
+        => DeployDirectoryAsync(mediaSourceDir, winPeDriveLetter, progress);
 
-        progress?.Report($"Deploying WinPE to {winPeDriveLetter}:\\...");
+    public async Task<bool> DeployDirectoryAsync(
+        string sourceDir, char destDriveLetter, IProgress<string>? progress = null)
+    {
+        if (!Directory.Exists(sourceDir))
+            throw new DirectoryNotFoundException(
+                $"Source directory not found: {sourceDir}");
+
+        progress?.Report($"Deploying to {destDriveLetter}:\\...");
 
         // Note: destination must NOT be wrapped in quotes — "P:\" causes \"
         // to be parsed as an escaped quote, breaking the entire argument list.
+        var (exitCode, stdout) = await RunRobocopyAsync(
+            $"\"{sourceDir}\" {destDriveLetter}:\\ /MIR /NP /R:3 /W:2");
+
+        // robocopy exit codes: 0-7 = success, >=8 = error
+        if (exitCode >= 8)
+        {
+            progress?.Report($"Deploy failed (robocopy exit code {exitCode}).");
+            throw new InvalidOperationException(
+                $"robocopy failed (exit code {exitCode}):\n{stdout}");
+        }
+
+        progress?.Report($"Deployed to {destDriveLetter}:\\.");
+        return true;
+    }
+
+    public async Task CopyDriveContentsAsync(
+        char sourceDriveLetter, string destinationDir, IProgress<string>? progress = null)
+    {
+        Directory.CreateDirectory(destinationDir);
+
+        progress?.Report($"Copying {sourceDriveLetter}:\\ to {destinationDir}...");
+
+        // Source is a bare drive root (no quotes — same escaping issue as above).
+        // /A-:RSH strips read-only/system/hidden attributes so staged ISO files
+        // (read-only by nature) can be modified and deleted afterwards.
+        var (exitCode, stdout) = await RunRobocopyAsync(
+            $"{sourceDriveLetter}:\\ \"{destinationDir}\" /E /A-:RSH /NP /R:3 /W:2");
+
+        if (exitCode >= 8)
+            throw new InvalidOperationException(
+                $"robocopy failed (exit code {exitCode}):\n{stdout}");
+
+        progress?.Report("Copy complete.");
+    }
+
+    private static async Task<(int ExitCode, string Stdout)> RunRobocopyAsync(string arguments)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = "robocopy",
-            Arguments = $"\"{mediaSourceDir}\" {winPeDriveLetter}:\\ /MIR /NP /R:3 /W:2",
+            Arguments = arguments,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = false,
@@ -380,16 +461,38 @@ public class DiskService : IDiskService
         string stdout = await process.StandardOutput.ReadToEndAsync();
         await process.WaitForExitAsync();
 
-        // robocopy exit codes: 0-7 = success, >=8 = error
-        if (process.ExitCode >= 8)
-        {
-            progress?.Report($"Deploy failed (robocopy exit code {process.ExitCode}).");
-            throw new InvalidOperationException(
-                $"robocopy failed (exit code {process.ExitCode}):\n{stdout}");
-        }
+        return (process.ExitCode, stdout);
+    }
 
-        progress?.Report("WinPE deployed to USB.");
-        return true;
+    public async Task<char?> FindVolumeLetterAsync(int diskNumber, string volumeLabel)
+    {
+        return await Task.Run(() =>
+        {
+            using var partSearcher = new ManagementObjectSearcher(
+                $"SELECT DeviceID FROM Win32_DiskPartition WHERE DiskIndex = {diskNumber}");
+
+            foreach (ManagementObject partition in partSearcher.Get())
+            {
+                string deviceId = partition["DeviceID"]?.ToString() ?? "";
+                if (deviceId.Length == 0) continue;
+
+                using var logicalSearcher = new ManagementObjectSearcher(
+                    $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{deviceId}'}} " +
+                    "WHERE AssocClass = Win32_LogicalDiskToPartition");
+
+                foreach (ManagementObject logical in logicalSearcher.Get())
+                {
+                    string name = logical["Name"]?.ToString() ?? "";   // e.g. "Q:"
+                    string label = logical["VolumeName"]?.ToString() ?? "";
+
+                    if (name.Length >= 1 &&
+                        string.Equals(label, volumeLabel, StringComparison.OrdinalIgnoreCase))
+                        return (char?)name[0];
+                }
+            }
+
+            return (char?)null;
+        });
     }
 
     // ── P/Invoke ─────────────────────────────────────────────────

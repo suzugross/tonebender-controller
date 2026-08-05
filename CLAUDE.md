@@ -38,9 +38,12 @@ Single tab with a Mode ComboBox at top. `MainViewModel.DispatchWinPeAsync` dispa
 | Mode | Action | Required input |
 |---|---|---|
 | `Full` (default) | Partition USB → Build PE → Deploy to USB (the original unified flow) | USB drive + profile + (optional) drivers |
-| `PartitionOnly` | diskpart only — produces WINPE+DATA layout with `[IMAGE]\` and `capture-config.json` template on DATA | USB drive |
+| `PartitionOnly` | diskpart only — produces WINPE[+WININST]+DATA layout with `[IMAGE]\` and `capture-config.json` template on DATA | USB drive |
 | `BuildOnly` | Build PE workspace into a user-specified folder. ISO generation is opt-in (default OFF). Profile overrides applied via temp JSON in `%TEMP%`. | Profile + output folder |
 | `DriverOnly` | DISM-mount existing `<workspace>\media\sources\boot.wim`, inject drivers, optionally regenerate ISO via `regenerate-pe-iso.ps1`. ISO regen default OFF. **Workspace input only — USB-only PEs are out of scope.** | Workspace folder + driver folder |
+| `InstallerDeploy` | Windows installer ISO → local NTFS staging (kept for redeploys) → drivers into `boot.wim` index 1+2 (per-INF, PE filter) → `install.wim` > 4 GB split to `.swm` → robocopy `/MIR` onto the WININST partition. install.wim itself gets NO drivers. | USB with WININST partition + installer ISO + (optional) drivers |
+
+Full / PartitionOnly can optionally create a **WININST partition** (FAT32, default 8192 MB, between WINPE and DATA) that `InstallerDeploy` targets (located by volume label via WMI).
 
 Drive-root paths are refused for `BuildOnly` (the engine clears the target dir via `Remove-Item -Recurse -Force`).
 
@@ -48,8 +51,8 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 
 | Service | Responsibility |
 |---|---|
-| `DiskService` | USB detection (WMI), diskpart partitioning, **Disk 0 hard refusal**, removable vs fixed-disk format paths (Portable SSD / 4Kn handling), robocopy deploy |
-| `WindowsImageService` | `Mount-DiskImage`, `DISM /Get-WimInfo` (en+ja parser), `/Export-Image` with progress regex, single-mount WIM customization (drivers + unattend.xml + SetupComplete.cmd), PE-specific driver injection (`InjectPeDriversIntoWimAsync`: ClassGuid filter + per-INF partial-failure tolerance) |
+| `DiskService` | USB detection (WMI), diskpart partitioning (WINPE[+WININST]+DATA), **Disk 0 hard refusal**, removable vs fixed-disk format paths (Portable SSD / 4Kn handling), robocopy deploy/copy helpers, volume lookup by disk+label (WMI ASSOCIATORS) |
+| `WindowsImageService` | `Mount-DiskImage`, `DISM /Get-WimInfo` (en+ja parser), `/Export-Image` + `/Split-Image` with progress regex, single-mount WIM customization (drivers + unattend.xml + SetupComplete.cmd), PE-specific driver injection (`InjectPeDriversIntoWimAsync`: ClassGuid filter + per-INF partial-failure tolerance + WIM index selection) |
 | `PowerShellService` | Spawn `tonebender.ps1`, parse stdout JSON lines into `BuildProgress`, kill process tree on cancel |
 | `ProfileService` / `AutopilotService` | Read/write `Profiles/*.json` and `autopilot.json` (camelCase) |
 
@@ -102,6 +105,8 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 - **Don't use `StandardOutput.EndOfStream`** when reading DISM progress — synchronous blocking property freezes the UI thread on slow USB writes. Use `ReadLineAsync()` (see `WindowsImageService.ExportEditionAsync`).
 - **WIM customization uses a single mount**: unattend.xml + SetupComplete.cmd are injected together in one `Mount-Wim` / `Unmount-Wim` cycle.
 - **WinPE registry tweaks via offline hive load**: `Set-PEExecutionPolicy` calls `reg load` against `$MountDir\Windows\System32\config\SOFTWARE`; `[gc]::Collect()` + sleep before `reg unload` to release file handles.
+- **FAT32 native format tops out at 32 GB** — WININST size is validated to 512–32768 MB. FAT32's 4 GiB file limit is why `InstallerDeploy` splits `install.wim` into `.swm`; an `install.esd` over 4 GiB cannot be split by DISM and is rejected with a clear error.
+- **Installer staging must be local NTFS** (DISM mount + WIM rewrite) and is copied from the mounted ISO with robocopy `/A-:RSH` so read-only ISO attributes don't survive into the staged files.
 - **PE driver injection is per-INF and tolerates partial failures**: WinPE's reduced inbox INF set (`<mount>\Windows\INF`) can make individual INFs fail with `ERROR_INVALID_DATA` (missing `Include=`/`Needs=` references) even though the same package installs fine into a full Windows image. `Add-PEDrivers` (PS) and `InjectPeDriversIntoWimAsync` (C#) loop INF-by-INF, record failures, salvage `setupapi.offline.log` + `dism.log` to `<workspace>\logs\` before unmount, and only throw when *every* INF fails. Both also implement the same WinPE ClassGuid allow-list filter (storage/network/USB/input/chipset + System; extension INFs excluded) — keep the two lists in sync. **Image Prep (full Windows WIM) deliberately keeps the strict `/Add-Driver /Recurse` fail-fast path** (`InjectDriversIntoWimAsync`) — do not merge the two.
 
 ## Key Design Patterns

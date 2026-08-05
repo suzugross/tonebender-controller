@@ -20,6 +20,32 @@
             </Style.Triggers>
         </Style>
 
+        <!-- Visible when Mode = Full, PartitionOnly or InstallerDeploy (drive selection) -->
+        <Style x:Key="ShowOnFullPartitionOrInstaller" TargetType="FrameworkElement">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Mode}" Value="Full">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Mode}" Value="PartitionOnly">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Mode}" Value="InstallerDeploy">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Visible only when Mode = InstallerDeploy -->
+        <Style x:Key="ShowOnInstallerDeploy" TargetType="FrameworkElement">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Mode}" Value="InstallerDeploy">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- Visible when Mode = Full or BuildOnly -->
         <Style x:Key="ShowOnFullOrBuild" TargetType="FrameworkElement">
             <Setter Property="Visibility" Value="Collapsed" />
@@ -75,6 +101,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -94,9 +121,9 @@
                       Style="{StaticResource FormComboBoxStyle}" />
         </StackPanel>
 
-        <!-- Target Drive + Partition Layout (Full / PartitionOnly) -->
+        <!-- Target Drive (Full / PartitionOnly / InstallerDeploy) + Partition Layout (Full / PartitionOnly) -->
         <StackPanel Grid.Row="2" Margin="0,0,0,8"
-                    Style="{StaticResource ShowOnFullOrPartition}">
+                    Style="{StaticResource ShowOnFullPartitionOrInstaller}">
             <TextBlock Text="Target Drive" Style="{StaticResource FormLabelStyle}"
                        FontWeight="Bold" Margin="0,0,0,6" />
             <Grid Margin="0,0,0,8">
@@ -119,14 +146,16 @@
             </Grid>
 
             <Border Background="White" BorderBrush="{StaticResource BrBorder}"
-                    BorderThickness="1" Padding="12,10">
+                    BorderThickness="1" Padding="12,10"
+                    Style="{StaticResource ShowOnFullOrPartition}">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="140" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="30" />
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="34" />
                         <RowDefinition Height="34" />
                         <RowDefinition Height="34" />
                     </Grid.RowDefinitions>
@@ -139,9 +168,22 @@
                     <TextBlock Grid.Row="0" Grid.Column="2" Text="MB"
                                Style="{StaticResource FormLabelStyle}" Margin="6,0,0,0" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="DATA (NTFS)"
+                    <CheckBox Grid.Row="1" Grid.Column="0"
+                              IsChecked="{Binding IncludeWinInst}"
+                              VerticalAlignment="Center">
+                        <TextBlock Text="WININST (FAT32)"
+                                   FontFamily="Segoe UI" FontSize="13" />
+                    </CheckBox>
+                    <TextBox Grid.Row="1" Grid.Column="1"
+                             Text="{Binding WinInstSizeMB}"
+                             IsEnabled="{Binding IncludeWinInst}"
+                             Style="{StaticResource FormTextBoxStyle}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="MB"
+                               Style="{StaticResource FormLabelStyle}" Margin="6,0,0,0" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="DATA (NTFS)"
                                Style="{StaticResource FormLabelStyle}" />
-                    <TextBlock Grid.Row="1" Grid.Column="1"
+                    <TextBlock Grid.Row="2" Grid.Column="1"
                                Text="Remaining space"
                                Foreground="{StaticResource BrTextGray}"
                                FontFamily="Segoe UI" FontSize="13" FontStyle="Italic"
@@ -218,8 +260,43 @@
             </CheckBox>
         </StackPanel>
 
-        <!-- OEM Drivers (Full / BuildOnly / DriverOnly) -->
+        <!-- Windows Installer ISO + Staging (InstallerDeploy) -->
         <StackPanel Grid.Row="6" Margin="0,0,0,8"
+                    Style="{StaticResource ShowOnInstallerDeploy}">
+            <TextBlock Text="Windows Installer ISO" Style="{StaticResource FormLabelStyle}"
+                       FontWeight="Bold" Margin="0,0,0,6" />
+            <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Content="Browse..."
+                        Command="{Binding BrowseInstallerIsoCommand}"
+                        Style="{StaticResource RoundedButtonStyle}"
+                        Background="{StaticResource BrWinPeBtn}"
+                        Padding="10,4" Margin="4,0,0,0" />
+                <TextBox Text="{Binding InstallerIsoPath}"
+                         Style="{StaticResource FormTextBoxStyle}"
+                         IsReadOnly="True" />
+            </DockPanel>
+
+            <TextBlock Text="Staging Folder (local NTFS)" Style="{StaticResource FormLabelStyle}"
+                       FontWeight="Bold" Margin="0,0,0,6" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Browse..."
+                        Command="{Binding BrowseStagingDirectoryCommand}"
+                        Style="{StaticResource RoundedButtonStyle}"
+                        Background="{StaticResource BrWinPeBtn}"
+                        Padding="10,4" Margin="4,0,0,0" />
+                <TextBox Text="{Binding StagingDirectory}"
+                         Style="{StaticResource FormTextBoxStyle}"
+                         IsReadOnly="True" />
+            </DockPanel>
+            <TextBlock Text="Staging is cleared at the start of each run and kept afterwards for fast redeploys. The WININST partition contents will be replaced."
+                       FontFamily="Segoe UI" FontSize="11" FontStyle="Italic"
+                       Foreground="{StaticResource BrTextGray}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0" />
+        </StackPanel>
+
+        <!-- OEM Drivers (Full / BuildOnly / DriverOnly / InstallerDeploy) -->
+        <StackPanel Grid.Row="7" Margin="0,0,0,8"
                     Style="{StaticResource HideOnPartitionOnly}">
             <TextBlock Text="OEM Drivers" Style="{StaticResource FormLabelStyle}"
                        FontWeight="Bold" Margin="0,0,0,6" />
@@ -265,9 +342,9 @@
         </StackPanel>
 
         <!-- Build Status (always visible) -->
-        <TextBlock Grid.Row="7" Text="Status" Style="{StaticResource FormLabelStyle}"
+        <TextBlock Grid.Row="8" Text="Status" Style="{StaticResource FormLabelStyle}"
                    FontWeight="Bold" Margin="0,0,0,6" />
-        <Border Grid.Row="8" Background="White" BorderBrush="{StaticResource BrBorder}"
+        <Border Grid.Row="9" Background="White" BorderBrush="{StaticResource BrBorder}"
                 BorderThickness="1" Padding="12,8" Margin="0,0,0,8">
             <StackPanel>
                 <ProgressBar Value="{Binding BuildProgress}"
@@ -284,7 +361,7 @@
         </Border>
 
         <!-- Build Log -->
-        <Border Grid.Row="9" Background="White"
+        <Border Grid.Row="10" Background="White"
                 BorderBrush="{StaticResource BrBorder}"
                 BorderThickness="1">
             <ScrollViewer x:Name="LogScroller"

@@ -15,7 +15,13 @@ public enum BuildMode
     BuildOnly,
 
     /// <summary>Apply OEM drivers to an existing workspace's boot.wim only.</summary>
-    DriverOnly
+    DriverOnly,
+
+    /// <summary>
+    /// Stage a Windows installer ISO locally (boot.wim driver injection +
+    /// install.wim SWM split) and deploy it to a WININST partition.
+    /// </summary>
+    InstallerDeploy
 }
 
 public record BuildModeOption(string Display, BuildMode Mode);

@@ -75,11 +75,12 @@ public partial class MainViewModel : ObservableObject
             WinPeBuildViewModel { IsBuilding: true } => "Cancel",
             WinPeBuildViewModel vm => vm.Mode switch
             {
-                BuildMode.Full          => "Execute Pipeline",
-                BuildMode.PartitionOnly => "Partition USB",
-                BuildMode.BuildOnly     => "Build PE",
-                BuildMode.DriverOnly    => "Apply Drivers",
-                _                       => "Execute"
+                BuildMode.Full            => "Execute Pipeline",
+                BuildMode.PartitionOnly   => "Partition USB",
+                BuildMode.BuildOnly       => "Build PE",
+                BuildMode.DriverOnly      => "Apply Drivers",
+                BuildMode.InstallerDeploy => "Deploy Installer",
+                _                         => "Execute"
             },
             ToneBenderConfigViewModel => "Save Config",
             ImagePrepViewModel { IsExporting: true } => "Cancel",
@@ -139,6 +140,9 @@ public partial class MainViewModel : ObservableObject
                 break;
             case BuildMode.DriverOnly:
                 await RunDriverOnlyAsync(vm);
+                break;
+            case BuildMode.InstallerDeploy:
+                await RunInstallerDeployAsync(vm);
                 break;
         }
     }
@@ -237,7 +241,10 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        long requiredBytes = ((long)vm.WinPeSizeMB + 1024) * 1024 * 1024;
+        if (!ValidateWinInstSize(vm)) return;
+
+        long requiredBytes = ((long)vm.WinPeSizeMB
+            + (vm.IncludeWinInst ? vm.WinInstSizeMB : 0) + 1024) * 1024 * 1024;
         if (vm.SelectedDrive.SizeBytes < requiredBytes)
         {
             StatusText = $"Drive too small. Need at least {requiredBytes / (1024 * 1024 * 1024)} GB.";
@@ -267,6 +274,7 @@ public partial class MainViewModel : ObservableObject
             $"  3. Deploy WinPE to USB\n\n" +
             $"Partition layout:\n" +
             $"  WINPE (FAT32): {vm.WinPeSizeMB} MB\n" +
+            WinInstLayoutLine(vm) +
             $"  DATA (NTFS): Remaining space\n\n" +
             $"Continue?",
             "Confirm USB Pipeline",
@@ -278,6 +286,8 @@ public partial class MainViewModel : ObservableObject
         var config = new UsbPartitionConfig
         {
             WinPeSizeMB = vm.WinPeSizeMB,
+            IncludeWinInst = vm.IncludeWinInst,
+            WinInstSizeMB = vm.WinInstSizeMB,
             DataUsesRemainingSpace = true
         };
 
@@ -332,7 +342,9 @@ public partial class MainViewModel : ObservableObject
             await _diskService.DeployWinPeAsync(
                 mediaDir, partResult.WinPeLetter, progress);
 
-            string completeMsg = $"WINPE={partResult.WinPeLetter}:, DATA={partResult.DataLetter}:";
+            string completeMsg = $"WINPE={partResult.WinPeLetter}:, " +
+                (partResult.WinInstLetter is not null ? $"WININST={partResult.WinInstLetter}:, " : "") +
+                $"DATA={partResult.DataLetter}:";
             StatusText = $"Pipeline complete! {completeMsg}";
             MessageBox.Show(
                 $"USB pipeline completed successfully.\n\n{completeMsg}",
@@ -366,7 +378,10 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        long requiredBytes = ((long)vm.WinPeSizeMB + 1024) * 1024 * 1024;
+        if (!ValidateWinInstSize(vm)) return;
+
+        long requiredBytes = ((long)vm.WinPeSizeMB
+            + (vm.IncludeWinInst ? vm.WinInstSizeMB : 0) + 1024) * 1024 * 1024;
         if (vm.SelectedDrive.SizeBytes < requiredBytes)
         {
             StatusText = $"Drive too small. Need at least {requiredBytes / (1024 * 1024 * 1024)} GB.";
@@ -379,6 +394,7 @@ public partial class MainViewModel : ObservableObject
             $"will be permanently erased.\n\n" +
             $"Partition layout:\n" +
             $"  WINPE (FAT32): {vm.WinPeSizeMB} MB\n" +
+            WinInstLayoutLine(vm) +
             $"  DATA (NTFS): Remaining space\n\n" +
             $"DATA will be initialized with [IMAGE]\\ and capture-config.json.\n\n" +
             $"Continue?",
@@ -391,6 +407,8 @@ public partial class MainViewModel : ObservableObject
         var config = new UsbPartitionConfig
         {
             WinPeSizeMB = vm.WinPeSizeMB,
+            IncludeWinInst = vm.IncludeWinInst,
+            WinInstSizeMB = vm.WinInstSizeMB,
             DataUsesRemainingSpace = true
         };
 
@@ -413,7 +431,9 @@ public partial class MainViewModel : ObservableObject
                 return;
             }
 
-            string completeMsg = $"WINPE={partResult.WinPeLetter}:, DATA={partResult.DataLetter}:";
+            string completeMsg = $"WINPE={partResult.WinPeLetter}:, " +
+                (partResult.WinInstLetter is not null ? $"WININST={partResult.WinInstLetter}:, " : "") +
+                $"DATA={partResult.DataLetter}:";
             StatusText = $"Partitioning complete. {completeMsg}";
             MessageBox.Show(
                 $"USB partitioning completed successfully.\n\n{completeMsg}",
@@ -581,7 +601,8 @@ public partial class MainViewModel : ObservableObject
 
             var injection = await _imageService.InjectPeDriversIntoWimAsync(
                 bootWim, vm.DriverDirectory, vm.FilterDriversForPe,
-                Path.Combine(vm.WorkspacePath, "logs"),
+                imageIndex: 1,
+                salvageLogDir: Path.Combine(vm.WorkspacePath, "logs"),
                 driverProgress, ct);
 
             string summary = $"Drivers: {injection.Injected}/{injection.Attempted} added";
@@ -663,4 +684,275 @@ public partial class MainViewModel : ObservableObject
             vm.EndExternalOperation();
         }
     }
+
+    private async Task RunInstallerDeployAsync(WinPeBuildViewModel vm)
+    {
+        // ── Validation ──
+        if (vm.SelectedDrive == null)
+        {
+            StatusText = "No USB drive selected.";
+            return;
+        }
+
+        if (string.IsNullOrEmpty(vm.InstallerIsoPath) || !File.Exists(vm.InstallerIsoPath))
+        {
+            StatusText = "Installer ISO not found.";
+            return;
+        }
+
+        if (string.IsNullOrEmpty(vm.StagingDirectory))
+        {
+            StatusText = "No staging directory selected.";
+            return;
+        }
+
+        string staging = Path.GetFullPath(vm.StagingDirectory);
+
+        // Safety: refuse drive roots — staging is cleared with a recursive delete.
+        if (string.Equals(Path.GetPathRoot(staging), staging, StringComparison.OrdinalIgnoreCase))
+        {
+            StatusText = "Drive root cannot be used as staging. Pick a subfolder.";
+            MessageBox.Show(
+                $"The staging directory cannot be a drive root ({staging}).\n\n" +
+                $"Pick a subfolder — this directory is cleared before staging.",
+                "Invalid Staging Directory",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return;
+        }
+
+        // DISM mount and WIM rewrites need a local NTFS volume.
+        var stagingDrive = new DriveInfo(Path.GetPathRoot(staging)!);
+        if (!string.Equals(stagingDrive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+        {
+            StatusText = $"Staging volume must be NTFS (found {stagingDrive.DriveFormat}).";
+            return;
+        }
+
+        // Peak usage ≈ ISO contents + a second copy of install.wim during split.
+        long isoSize = new FileInfo(vm.InstallerIsoPath).Length;
+        if (stagingDrive.AvailableFreeSpace < isoSize * 2)
+        {
+            StatusText = $"Not enough space on {stagingDrive.Name} — need about " +
+                         $"{isoSize * 2 / (1024 * 1024 * 1024)} GB free for staging.";
+            return;
+        }
+
+        var currentDrives = await _diskService.GetUsbDrivesAsync();
+        if (!currentDrives.Any(d => d.DiskNumber == vm.SelectedDrive.DiskNumber))
+        {
+            StatusText = "Selected drive is no longer connected. Please refresh.";
+            return;
+        }
+
+        char? winInstLetter = await _diskService.FindVolumeLetterAsync(
+            vm.SelectedDrive.DiskNumber, "WININST");
+        if (winInstLetter is null)
+        {
+            StatusText = "No WININST partition found on the selected drive.";
+            MessageBox.Show(
+                $"No WININST volume was found on Disk {vm.SelectedDrive.DiskNumber}.\n\n" +
+                $"Run \"Partition USB only\" (or the full pipeline) with the " +
+                $"WININST (FAT32) option enabled first.",
+                "WININST Not Found",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return;
+        }
+
+        string driverLine = string.IsNullOrEmpty(vm.DriverDirectory)
+            ? "  Drivers:  (none)\n"
+            : $"  Drivers:  {vm.DriverDirectory} -> boot.wim index 1+2 " +
+              $"({(vm.FilterDriversForPe ? "WinPE-relevant classes only" : "all classes")})\n";
+
+        var result = MessageBox.Show(
+            $"Deploy Windows installer to WININST ({winInstLetter}:) on " +
+            $"Disk {vm.SelectedDrive.DiskNumber} ({vm.SelectedDrive.FriendlyName}):\n" +
+            $"  ISO:      {vm.InstallerIsoPath}\n" +
+            $"  Staging:  {staging}\n" +
+            driverLine +
+            $"  install.wim over 4 GB is split into .swm files.\n\n" +
+            $"WARNING: existing contents of {winInstLetter}:\\ and the staging " +
+            $"folder will be replaced.\n\n" +
+            $"Continue?",
+            "Confirm Installer Deploy",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (result != MessageBoxResult.Yes) return;
+
+        var ct = vm.BeginExternalOperation();
+        bool isoMounted = false;
+        try
+        {
+            var progress = new Progress<string>(msg =>
+            {
+                StatusText = msg;
+                vm.ReportExternalProgress(msg, "info");
+            });
+
+            // ── Mount ISO ──
+            vm.ReportExternalProgress("Mounting installer ISO...", "info", 2);
+            char isoLetter = await _imageService.MountIsoAsync(vm.InstallerIsoPath);
+            isoMounted = true;
+
+            // ── Stage ISO contents locally ──
+            vm.ReportExternalProgress($"Staging installer files to {staging}...", "info", 5);
+            await Task.Run(() =>
+            {
+                if (Directory.Exists(staging))
+                    Directory.Delete(staging, true);
+            }, ct);
+            await _diskService.CopyDriveContentsAsync(isoLetter, staging, progress);
+            ct.ThrowIfCancellationRequested();
+
+            string sourcesDir = Path.Combine(staging, "sources");
+            string bootWim = Path.Combine(sourcesDir, "boot.wim");
+            if (!File.Exists(bootWim))
+                throw new InvalidOperationException(
+                    $"boot.wim not found in the ISO ({bootWim}) — not a Windows installer ISO?");
+
+            // ── Inject drivers into boot.wim index 1 (WinPE) + 2 (Setup) ──
+            var summaries = new List<string>();
+            if (!string.IsNullOrEmpty(vm.DriverDirectory))
+            {
+                foreach (int index in new[] { 1, 2 })
+                {
+                    vm.ReportExternalProgress(
+                        $"Injecting drivers into boot.wim (index {index})...", "info",
+                        index == 1 ? 25 : 40);
+
+                    var injection = await _imageService.InjectPeDriversIntoWimAsync(
+                        bootWim, vm.DriverDirectory, vm.FilterDriversForPe,
+                        imageIndex: index,
+                        salvageLogDir: Path.Combine(staging, "logs"),
+                        progress, ct);
+
+                    string summary = $"boot.wim index {index}: " +
+                        $"{injection.Injected}/{injection.Attempted} added";
+                    if (injection.FilteredOut > 0)
+                        summary += $", {injection.FilteredOut} filtered out";
+                    if (injection.Failed > 0)
+                    {
+                        summary += $", {injection.Failed} failed: " +
+                                   string.Join(", ", injection.FailedInfs);
+                        vm.ReportExternalProgress(summary, "warn");
+                        if (injection.SalvagedLogDir is not null)
+                            vm.ReportExternalProgress(
+                                $"DISM logs saved to: {injection.SalvagedLogDir}", "warn");
+                    }
+                    else
+                    {
+                        vm.ReportExternalProgress(summary, "success");
+                    }
+                    summaries.Add(summary);
+                }
+            }
+
+            // ── Split install.wim if it exceeds the FAT32 file limit ──
+            const long Fat32MaxFile = 4294967295; // 4 GiB - 1
+            string installWim = Path.Combine(sourcesDir, "install.wim");
+            string installEsd = Path.Combine(sourcesDir, "install.esd");
+
+            if (File.Exists(installWim))
+            {
+                if (new FileInfo(installWim).Length > Fat32MaxFile)
+                {
+                    vm.ReportExternalProgress("Splitting install.wim into .swm files...", "info", 55);
+                    var splitProgress = new Progress<int>(p =>
+                        StatusText = $"Splitting install.wim... {p}%");
+                    await _imageService.SplitImageAsync(
+                        installWim, Path.Combine(sourcesDir, "install.swm"), 3200,
+                        splitProgress, ct);
+                    File.Delete(installWim);
+                    vm.ReportExternalProgress("install.wim split into .swm files.", "success", 70);
+                    summaries.Add("install.wim split into .swm (3200 MB chunks)");
+                }
+                else
+                {
+                    summaries.Add("install.wim under 4 GB — no split needed");
+                }
+            }
+            else if (File.Exists(installEsd))
+            {
+                if (new FileInfo(installEsd).Length > Fat32MaxFile)
+                    throw new InvalidOperationException(
+                        "install.esd exceeds the FAT32 4 GB file limit and cannot be split " +
+                        "by DISM. Use a WIM-based installer ISO.");
+                summaries.Add("install.esd under 4 GB — deployed as-is");
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    "Neither install.wim nor install.esd found under sources\\ — " +
+                    "not a Windows installer ISO?");
+            }
+
+            // ── Capacity check, then deploy to WININST ──
+            long stagedBytes = await Task.Run(() =>
+                new DirectoryInfo(staging).EnumerateFiles("*", SearchOption.AllDirectories)
+                    .Sum(f => f.Length), ct);
+            var winInstDrive = new DriveInfo($"{winInstLetter}:\\");
+            if (stagedBytes > winInstDrive.TotalSize - 64L * 1024 * 1024)
+                throw new InvalidOperationException(
+                    $"WININST partition is too small: staged contents are " +
+                    $"{stagedBytes / (1024 * 1024)} MB but the partition holds only " +
+                    $"{winInstDrive.TotalSize / (1024 * 1024)} MB.");
+
+            vm.ReportExternalProgress($"Deploying installer to {winInstLetter}:\\...", "info", 80);
+            await _diskService.DeployDirectoryAsync(staging, winInstLetter.Value, progress);
+
+            vm.ReportExternalProgress("Installer deployed.", "success", 100);
+            StatusText = $"Installer deployed to {winInstLetter}:\\.";
+
+            MessageBox.Show(
+                $"Windows installer deployed to {winInstLetter}:\\ successfully.\n\n" +
+                (summaries.Count > 0 ? string.Join("\n", summaries) + "\n\n" : "") +
+                $"Staging kept for redeploys: {staging}",
+                "Installer Deploy Complete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Installer deploy cancelled.";
+            vm.ReportExternalProgress("Cancelled.", "warn");
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Installer deploy error.";
+            vm.ReportExternalProgress($"Error: {ex.Message}", "error");
+            MessageBox.Show(
+                ex.Message,
+                "Installer Deploy Error",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (isoMounted)
+                await _imageService.UnmountIsoAsync(vm.InstallerIsoPath);
+            vm.EndExternalOperation();
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // Shared helpers
+    // ─────────────────────────────────────────────────────────────────
+
+    /// <summary>FAT32 cannot be natively formatted above 32 GB.</summary>
+    private bool ValidateWinInstSize(WinPeBuildViewModel vm)
+    {
+        if (!vm.IncludeWinInst) return true;
+
+        if (vm.WinInstSizeMB is < 512 or > 32768)
+        {
+            StatusText = "WININST size must be between 512 and 32768 MB (FAT32 format limit).";
+            return false;
+        }
+        return true;
+    }
+
+    private static string WinInstLayoutLine(WinPeBuildViewModel vm)
+        => vm.IncludeWinInst ? $"  WININST (FAT32): {vm.WinInstSizeMB} MB\n" : "";
 }
