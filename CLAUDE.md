@@ -30,7 +30,7 @@ DI-wired with `Microsoft.Extensions.DependencyInjection`. Four tabs, each with i
 | **WinPE USB Builder** (blue) | `WinPeBuildViewModel` | Mode-driven (see below) |
 | **ToneBender Config** (orange) | `ToneBenderConfigViewModel` | Edit `autopilot.json` (displayTitle, imageFile, postAction, targetDisk, wimIndex, dataPartitionMB) |
 | **Image Prep** (purple) | `ImagePrepViewModel` | Mount Windows ISO → enumerate WIM editions → `DISM /Export-Image` single edition → optional driver / unattend.xml / SetupComplete.cmd injection |
-| **Installer Deploy** (green) | `InstallerDeployViewModel` | Windows installer ISO → local NTFS staging (kept for redeploys) → drivers into `boot.wim` index 1+2 (per-INF, PE filter) → optional strict `/Recurse` driver injection into every `install.wim` edition (opt-in, pre-split, WIM only — esd rejected) → `install.wim` > 4 GB split to `.swm` → robocopy `/MIR` onto the WININST partition (located by volume label via WMI). Own USB selection and driver folder, independent of the builder tab. |
+| **Installer Deploy** (green) | `InstallerDeployViewModel` | Windows installer ISO → local NTFS staging (kept for redeploys) → drivers into `boot.wim` index 1+2 (per-INF, PE filter) → optional strict `/Recurse` driver injection into selected `install.wim` editions ("Load Editions" checklist; not loaded = all; opt-in, pre-split, WIM only — esd rejected; per-index mount/commit only, never `/Export-Image`) → `install.wim` > 4 GB split to `.swm` → robocopy `/MIR` onto the WININST partition (located by volume label via WMI). Own USB selection and driver folder, independent of the builder tab. |
 
 ### WinPE USB Builder Modes (`BuildMode` enum)
 

@@ -128,9 +128,37 @@
             <CheckBox IsChecked="{Binding InjectDriversIntoInstallWim}"
                       FontFamily="Segoe UI" FontSize="12"
                       Margin="0,6,0,0">
-                <TextBlock Text="Also inject drivers into install.wim (all editions, before split — strict, any failure aborts)"
+                <TextBlock Text="Also inject drivers into install.wim (before split — strict, any failure aborts)"
                            FontFamily="Segoe UI" FontSize="12" TextWrapping="Wrap" />
             </CheckBox>
+
+            <!-- install.wim edition selection (only meaningful when the option above is on) -->
+            <StackPanel Margin="24,4,0,0"
+                        IsEnabled="{Binding InjectDriversIntoInstallWim}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Left" Content="Load Editions"
+                            Command="{Binding LoadInstallWimEditionsCommand}"
+                            Style="{StaticResource RoundedButtonStyle}"
+                            Background="{StaticResource BrUsbBtn}"
+                            Padding="10,3" Margin="0,0,8,0" />
+                    <TextBlock Text="Not loaded = drivers go into ALL editions. Load to pick specific ones."
+                               FontFamily="Segoe UI" FontSize="11" FontStyle="Italic"
+                               Foreground="{StaticResource BrTextGray}"
+                               VerticalAlignment="Center" TextWrapping="Wrap" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding InstallWimEditions}" Margin="0,4,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsSelected}"
+                                      FontFamily="Segoe UI" FontSize="12"
+                                      Margin="0,2,0,0">
+                                <TextBlock Text="{Binding Display}"
+                                           FontFamily="Segoe UI" FontSize="12" />
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
         </StackPanel>
 
         <!-- Status -->

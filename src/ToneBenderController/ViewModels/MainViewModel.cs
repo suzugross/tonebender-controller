@@ -774,12 +774,28 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        // install.wim edition selection: empty list = never loaded = all editions.
+        var selectedEditionIndexes = vm.InstallWimEditions.Count > 0
+            ? vm.InstallWimEditions.Where(e => e.IsSelected).Select(e => e.Index).ToHashSet()
+            : null;
+
+        if (!string.IsNullOrEmpty(vm.DriverDirectory) && vm.InjectDriversIntoInstallWim
+            && selectedEditionIndexes is { Count: 0 })
+        {
+            StatusText = "No install.wim editions selected for driver injection.";
+            return;
+        }
+
+        string editionLabel = selectedEditionIndexes is null
+            ? "all editions"
+            : $"index {string.Join(", ", selectedEditionIndexes.OrderBy(i => i))}";
+
         string driverLine = string.IsNullOrEmpty(vm.DriverDirectory)
             ? "  Drivers:  (none)\n"
             : $"  Drivers:  {vm.DriverDirectory} -> boot.wim index 1+2 " +
               $"({(vm.FilterDriversForPe ? "WinPE-relevant classes only" : "all classes")})\n" +
               (vm.InjectDriversIntoInstallWim
-                  ? "            + install.wim all editions (strict, no filter)\n"
+                  ? $"            + install.wim {editionLabel} (strict, no filter)\n"
                   : "");
 
         var result = MessageBox.Show(
@@ -881,23 +897,37 @@ public partial class MainViewModel : ObservableObject
                               "Use a WIM-based installer ISO or uncheck the install.wim option."
                             : $"install.wim not found: {installWim}");
 
+                // Restrict to the user's edition selection (null = all).
+                // Only mount + /Add-Driver + commit per index — the WIM structure
+                // (index order, other editions) is never touched.
                 var editions = await _imageService.GetWimEditionsAsync(installWim);
-                for (int i = 0; i < editions.Count; i++)
+                var targetEditions = selectedEditionIndexes is null
+                    ? editions
+                    : editions.Where(e => selectedEditionIndexes.Contains(e.Index)).ToList();
+
+                if (targetEditions.Count == 0)
+                    throw new InvalidOperationException(
+                        "None of the selected edition indexes exist in install.wim. " +
+                        "Reload the edition list (the ISO may have changed).");
+
+                for (int i = 0; i < targetEditions.Count; i++)
                 {
-                    var edition = editions[i];
+                    var edition = targetEditions[i];
                     vm.ReportExternalProgress(
                         $"Injecting drivers into install.wim index {edition.Index} " +
-                        $"({edition.Name}) [{i + 1}/{editions.Count}]...", "info",
-                        45 + 10 * i / Math.Max(1, editions.Count));
+                        $"({edition.Name}) [{i + 1}/{targetEditions.Count}]...", "info",
+                        45 + 10 * i / Math.Max(1, targetEditions.Count));
 
                     await _imageService.InjectDriversIntoWimAsync(
                         installWim, vm.DriverDirectory, progress, ct,
                         imageIndex: edition.Index);
                 }
                 vm.ReportExternalProgress(
-                    $"install.wim: drivers injected into {editions.Count} edition(s).",
+                    $"install.wim: drivers injected into {targetEditions.Count} edition(s).",
                     "success", 55);
-                summaries.Add($"install.wim: drivers injected into {editions.Count} edition(s)");
+                summaries.Add(
+                    $"install.wim: drivers injected into {targetEditions.Count} edition(s) " +
+                    $"(index {string.Join(", ", targetEditions.Select(e => e.Index))})");
             }
 
             // ── Split install.wim if it exceeds the FAT32 file limit ──

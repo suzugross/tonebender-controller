@@ -13,13 +13,31 @@ namespace ToneBenderController.ViewModels;
 /// Independent of the WinPE USB builder (mirrors the Image Prep tab pattern):
 /// its own USB selection, driver folder and options.
 /// </summary>
+/// <summary>An install.wim edition with a user-facing selection flag.</summary>
+public partial class SelectableWimEdition : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isSelected = true;
+
+    public int Index { get; init; }
+    public string Name { get; init; } = "";
+    public string Display => $"Index {Index}: {Name}";
+}
+
 public partial class InstallerDeployViewModel : ObservableObject
 {
     private readonly IDiskService _diskService;
+    private readonly IWindowsImageService _imageService;
     private CancellationTokenSource? _cts;
 
     public ObservableCollection<UsbDriveInfo> UsbDrives { get; } = [];
     public ObservableCollection<BuildLogEntry> DeployLog { get; } = [];
+
+    /// <summary>
+    /// Editions loaded from the ISO's install.wim. Empty = never loaded →
+    /// drivers go into ALL editions (previous behavior).
+    /// </summary>
+    public ObservableCollection<SelectableWimEdition> InstallWimEditions { get; } = [];
 
     [ObservableProperty]
     private UsbDriveInfo? _selectedDrive;
@@ -53,9 +71,13 @@ public partial class InstallerDeployViewModel : ObservableObject
     [ObservableProperty]
     private int _progressPercent;
 
-    public InstallerDeployViewModel(IDiskService diskService, IPowerShellService psService)
+    public InstallerDeployViewModel(
+        IDiskService diskService,
+        IWindowsImageService imageService,
+        IPowerShellService psService)
     {
         _diskService = diskService;
+        _imageService = imageService;
 
         // Default staging: <repo>\Output\InstallerMedia (kept across runs
         // so additional USBs can be deployed without re-staging).
@@ -85,6 +107,65 @@ public partial class InstallerDeployViewModel : ObservableObject
         };
         if (dialog.ShowDialog() == true)
             InstallerIsoPath = dialog.FileName;
+    }
+
+    // ISO changed → any loaded edition list belongs to the old ISO.
+    partial void OnInstallerIsoPathChanged(string value)
+    {
+        InstallWimEditions.Clear();
+    }
+
+    /// <summary>
+    /// Read the edition list from the ISO's install.wim (read-only /Get-WimInfo —
+    /// the image is never modified here). All editions start selected.
+    /// </summary>
+    [RelayCommand]
+    private async Task LoadInstallWimEditionsAsync()
+    {
+        if (string.IsNullOrEmpty(InstallerIsoPath) || !File.Exists(InstallerIsoPath))
+        {
+            StatusText = "Select an installer ISO first.";
+            return;
+        }
+
+        try
+        {
+            StatusText = "Loading install.wim editions...";
+            char letter = await _imageService.MountIsoAsync(InstallerIsoPath);
+            try
+            {
+                string sourcesDir = $"{letter}:\\sources";
+                string imageFile = Path.Combine(sourcesDir, "install.wim");
+                if (!File.Exists(imageFile))
+                    imageFile = Path.Combine(sourcesDir, "install.esd");
+                if (!File.Exists(imageFile))
+                {
+                    StatusText = "install.wim / install.esd not found in the ISO.";
+                    return;
+                }
+
+                var editions = await _imageService.GetWimEditionsAsync(imageFile);
+                InstallWimEditions.Clear();
+                foreach (var edition in editions)
+                {
+                    InstallWimEditions.Add(new SelectableWimEdition
+                    {
+                        Index = edition.Index,
+                        Name = edition.Name,
+                        IsSelected = true
+                    });
+                }
+                StatusText = $"{editions.Count} edition(s) loaded — uncheck the ones to skip.";
+            }
+            finally
+            {
+                await _imageService.UnmountIsoAsync(InstallerIsoPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Failed to load editions: {ex.Message}";
+        }
     }
 
     [RelayCommand]
