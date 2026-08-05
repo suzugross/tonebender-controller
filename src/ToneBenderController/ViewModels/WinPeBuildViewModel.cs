@@ -27,7 +27,6 @@ public partial class WinPeBuildViewModel : ObservableObject
         new("Partition USB only", BuildMode.PartitionOnly),
         new("Build PE only (to folder)", BuildMode.BuildOnly),
         new("Apply drivers to existing PE", BuildMode.DriverOnly),
-        new("Deploy Windows installer to USB (WININST)", BuildMode.InstallerDeploy),
     ];
 
     [ObservableProperty]
@@ -97,20 +96,6 @@ public partial class WinPeBuildViewModel : ObservableObject
     [ObservableProperty]
     private bool _driverRegenerateIso;
 
-    // ── InstallerDeploy: ISO + staging folder ──
-    [ObservableProperty]
-    private string _installerIsoPath = "";
-
-    [ObservableProperty]
-    private string _stagingDirectory = "";
-
-    /// <summary>
-    /// Also inject drivers into every install.wim edition (strict /Recurse,
-    /// no class filter — full Windows accepts all driver classes).
-    /// </summary>
-    [ObservableProperty]
-    private bool _injectDriversIntoInstallWim;
-
     public WinPeBuildViewModel(
         IProfileService profileService,
         IPowerShellService psService,
@@ -132,10 +117,6 @@ public partial class WinPeBuildViewModel : ObservableObject
         {
             BuildStatus = ex.Message;
         }
-
-        // Default staging: <repo>\Output\InstallerMedia (kept across runs
-        // so additional USBs can be deployed without re-staging).
-        StagingDirectory = Path.Combine(_psService.ScriptDir, "Output", "InstallerMedia");
 
         _ = RefreshDrivesAsync();
     }
@@ -206,31 +187,6 @@ public partial class WinPeBuildViewModel : ObservableObject
         };
         if (dialog.ShowDialog() == true)
             BuildOutputDirectory = dialog.FolderName;
-    }
-
-    // ── InstallerDeploy inputs ──
-
-    [RelayCommand]
-    private void BrowseInstallerIso()
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Select Windows Installer ISO",
-            Filter = "ISO images (*.iso)|*.iso|All files (*.*)|*.*"
-        };
-        if (dialog.ShowDialog() == true)
-            InstallerIsoPath = dialog.FileName;
-    }
-
-    [RelayCommand]
-    private void BrowseStagingDirectory()
-    {
-        var dialog = new OpenFolderDialog
-        {
-            Title = "Select Staging Directory (NTFS, cleared on each run)"
-        };
-        if (dialog.ShowDialog() == true)
-            StagingDirectory = dialog.FolderName;
     }
 
     // ── DriverOnly workspace ──

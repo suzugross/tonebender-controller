@@ -77,6 +77,15 @@
                             <TextBlock Text="Image Prep" />
                         </StackPanel>
                     </Button>
+                    <Button Command="{Binding NavigateCommand}"
+                            CommandParameter="InstallerDeploy"
+                            Style="{StaticResource TabButtonStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <Rectangle Width="4" Height="14" Fill="{StaticResource BrUsbAccent}"
+                                       Margin="0,0,8,0" RadiusX="1" RadiusY="1" />
+                            <TextBlock Text="Installer Deploy" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- Main flow tabs (left-aligned) -->

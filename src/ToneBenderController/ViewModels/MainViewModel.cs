@@ -17,6 +17,7 @@ public partial class MainViewModel : ObservableObject
     private readonly WinPeBuildViewModel _winPeVm;
     private readonly ToneBenderConfigViewModel _configVm;
     private readonly ImagePrepViewModel _imagePrepVm;
+    private readonly InstallerDeployViewModel _installerDeployVm;
     private readonly IDiskService _diskService;
     private readonly IPowerShellService _psService;
     private readonly IWindowsImageService _imageService;
@@ -34,6 +35,7 @@ public partial class MainViewModel : ObservableObject
         WinPeBuildViewModel winPeVm,
         ToneBenderConfigViewModel configVm,
         ImagePrepViewModel imagePrepVm,
+        InstallerDeployViewModel installerDeployVm,
         IDiskService diskService,
         IPowerShellService psService,
         IWindowsImageService imageService)
@@ -41,6 +43,7 @@ public partial class MainViewModel : ObservableObject
         _winPeVm = winPeVm;
         _configVm = configVm;
         _imagePrepVm = imagePrepVm;
+        _installerDeployVm = installerDeployVm;
         _diskService = diskService;
         _psService = psService;
         _imageService = imageService;
@@ -49,13 +52,15 @@ public partial class MainViewModel : ObservableObject
 
         _winPeVm.PropertyChanged += OnChildVmPropertyChanged;
         _imagePrepVm.PropertyChanged += OnChildVmPropertyChanged;
+        _installerDeployVm.PropertyChanged += OnChildVmPropertyChanged;
     }
 
     private void OnChildVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(WinPeBuildViewModel.IsBuilding)
                            or nameof(WinPeBuildViewModel.Mode)
-                           or nameof(ImagePrepViewModel.IsExporting))
+                           or nameof(ImagePrepViewModel.IsExporting)
+                           or nameof(InstallerDeployViewModel.IsDeploying))
             UpdateExecuteButtonText();
     }
 
@@ -75,16 +80,17 @@ public partial class MainViewModel : ObservableObject
             WinPeBuildViewModel { IsBuilding: true } => "Cancel",
             WinPeBuildViewModel vm => vm.Mode switch
             {
-                BuildMode.Full            => "Execute Pipeline",
-                BuildMode.PartitionOnly   => "Partition USB",
-                BuildMode.BuildOnly       => "Build PE",
-                BuildMode.DriverOnly      => "Apply Drivers",
-                BuildMode.InstallerDeploy => "Deploy Installer",
-                _                         => "Execute"
+                BuildMode.Full          => "Execute Pipeline",
+                BuildMode.PartitionOnly => "Partition USB",
+                BuildMode.BuildOnly     => "Build PE",
+                BuildMode.DriverOnly    => "Apply Drivers",
+                _                       => "Execute"
             },
             ToneBenderConfigViewModel => "Save Config",
             ImagePrepViewModel { IsExporting: true } => "Cancel",
             ImagePrepViewModel { IsExporting: false } => "Export WIM",
+            InstallerDeployViewModel { IsDeploying: true } => "Cancel",
+            InstallerDeployViewModel { IsDeploying: false } => "Deploy Installer",
             _ => "Execute"
         };
     }
@@ -97,6 +103,7 @@ public partial class MainViewModel : ObservableObject
             "WinPeBuild"       => _winPeVm,
             "ToneBenderConfig" => _configVm,
             "ImagePrep"        => _imagePrepVm,
+            "InstallerDeploy"  => _installerDeployVm,
             _                  => CurrentPage
         };
     }
@@ -114,6 +121,9 @@ public partial class MainViewModel : ObservableObject
                 break;
             case ImagePrepViewModel imagePrepVm:
                 await ExecuteImagePrepAsync(imagePrepVm);
+                break;
+            case InstallerDeployViewModel installerVm:
+                await ExecuteInstallerDeployAsync(installerVm);
                 break;
         }
     }
@@ -140,9 +150,6 @@ public partial class MainViewModel : ObservableObject
                 break;
             case BuildMode.DriverOnly:
                 await RunDriverOnlyAsync(vm);
-                break;
-            case BuildMode.InstallerDeploy:
-                await RunInstallerDeployAsync(vm);
                 break;
         }
     }
@@ -685,8 +692,15 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RunInstallerDeployAsync(WinPeBuildViewModel vm)
+    private async Task ExecuteInstallerDeployAsync(InstallerDeployViewModel vm)
     {
+        if (vm.IsDeploying)
+        {
+            vm.CancelDeploy();
+            StatusText = "Cancelling...";
+            return;
+        }
+
         // ── Validation ──
         if (vm.SelectedDrive == null)
         {
@@ -752,8 +766,8 @@ public partial class MainViewModel : ObservableObject
             StatusText = "No WININST partition found on the selected drive.";
             MessageBox.Show(
                 $"No WININST volume was found on Disk {vm.SelectedDrive.DiskNumber}.\n\n" +
-                $"Run \"Partition USB only\" (or the full pipeline) with the " +
-                $"WININST (FAT32) option enabled first.",
+                $"Create it first on the WinPE USB Builder tab — run \"Partition USB only\" " +
+                $"(or the full pipeline) with the WININST (FAT32) option enabled.",
                 "WININST Not Found",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);

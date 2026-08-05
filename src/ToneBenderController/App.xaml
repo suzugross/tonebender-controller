@@ -86,6 +86,9 @@
         <DataTemplate DataType="{x:Type vm:ImagePrepViewModel}">
             <views:ImagePrepView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:InstallerDeployViewModel}">
+            <views:InstallerDeployView />
+        </DataTemplate>
 
         <!-- ═══ Tab button — 3D raised with accent bar (like ToneBender mode buttons) ═══ -->
         <Style x:Key="TabButtonStyle" TargetType="Button">

@@ -39,6 +39,7 @@ public partial class App : Application
         services.AddSingleton<WinPeBuildViewModel>();
         services.AddSingleton<ToneBenderConfigViewModel>();
         services.AddSingleton<ImagePrepViewModel>();
+        services.AddSingleton<InstallerDeployViewModel>();
         services.AddSingleton<MainViewModel>();
 
         // --- Views (Transient) ---
