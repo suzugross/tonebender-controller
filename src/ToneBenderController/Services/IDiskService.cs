@@ -10,8 +10,11 @@ public interface IDiskService
     /// <summary>Enumerate connected USB removable drives.</summary>
     Task<List<UsbDriveInfo>> GetUsbDrivesAsync();
 
-    /// <summary>Partition a USB drive with WINPE[/WININST]/DATA layout.</summary>
-    Task<UsbPartitionResult> PartitionDriveAsync(int diskNumber, UsbPartitionConfig config, bool isFixedDisk = false, IProgress<string>? progress = null);
+    /// <summary>
+    /// Partition a USB drive with WINPE[/WININST]/DATA layout. Throws without touching
+    /// the disk when the drive was swapped since enumeration or is protected.
+    /// </summary>
+    Task<UsbPartitionResult> PartitionDriveAsync(UsbDriveInfo drive, UsbPartitionConfig config, IProgress<string>? progress = null);
 
     /// <summary>Detect whether the system uses UEFI (true) or BIOS (false) firmware.</summary>
     Task<bool> IsUefiFirmwareAsync();
@@ -36,4 +39,10 @@ public interface IDiskService
     /// (e.g. "WININST"). Returns null when no matching volume exists.
     /// </summary>
     Task<char?> FindVolumeLetterAsync(int diskNumber, string volumeLabel);
+
+    /// <summary>
+    /// Throw unless the volume is still at the given letter on the same physical drive.
+    /// Call right before mirroring onto it — /MIR deletes whatever is at that letter.
+    /// </summary>
+    Task EnsureVolumeOnDriveAsync(UsbDriveInfo drive, char driveLetter, string volumeLabel);
 }

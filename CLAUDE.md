@@ -39,7 +39,7 @@ Single tab with a Mode ComboBox at top. `MainViewModel.DispatchWinPeAsync` dispa
 | Mode | Action | Required input |
 |---|---|---|
 | `Full` (default) | Partition USB → Build PE → Deploy to USB (the original unified flow) | USB drive + profile + (optional) drivers |
-| `PartitionOnly` | diskpart only — produces WINPE[+WININST]+DATA layout with `[IMAGE]\` and `capture-config.json` template on DATA | USB drive |
+| `PartitionOnly` | diskpart only — produces WINPE[+WININST]+DATA layout with `[IMAGE]\`, `capture-config.json` template and the `tonebender-usb.json` protection marker on DATA | USB drive |
 | `BuildOnly` | Build PE workspace into a user-specified folder. ISO generation is opt-in (default OFF). Profile overrides applied via temp JSON in `%TEMP%`. | Profile + output folder |
 | `DriverOnly` | DISM-mount existing `<workspace>\media\sources\boot.wim`, inject drivers, optionally regenerate ISO via `regenerate-pe-iso.ps1`. ISO regen default OFF. **Workspace input only — USB-only PEs are out of scope.** | Workspace folder + driver folder |
 
@@ -51,7 +51,7 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 
 | Service | Responsibility |
 |---|---|
-| `DiskService` | USB detection (WMI), diskpart partitioning (WINPE[+WININST]+DATA), **Disk 0 hard refusal**, removable vs fixed-disk format paths (Portable SSD / 4Kn handling), robocopy deploy/copy helpers, volume lookup by disk+label (WMI ASSOCIATORS) |
+| `DiskService` | USB detection (WMI), diskpart partitioning (WINPE[+WININST]+DATA), **Disk 0 hard refusal**, protected-USB refusal (`UsbProtection`), removable vs fixed-disk format paths (Portable SSD / 4Kn handling), robocopy deploy/copy helpers, volume lookup by disk+label (WMI ASSOCIATORS) |
 | `WindowsImageService` | `Mount-DiskImage`, `DISM /Get-WimInfo` (en+ja parser), `/Export-Image` + `/Split-Image` with progress regex, single-mount WIM customization (drivers + unattend.xml + SetupComplete.cmd), PE-specific driver injection (`InjectPeDriversIntoWimAsync`: ClassGuid filter + per-INF partial-failure tolerance + WIM index selection) |
 | `PowerShellService` | Spawn `tonebender.ps1`, parse stdout JSON lines into `BuildProgress`, kill process tree on cancel |
 | `ProfileService` / `AutopilotService` | Read/write `Profiles/*.json` and `autopilot.json` (camelCase) |
@@ -97,6 +97,8 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 ## Implementation Gotchas (already handled — preserve when editing)
 
 - **Disk 0 is unconditionally refused** in `DiskService.PartitionDriveAsync` — system disk protection.
+- **USBs created by this tool are protected from re-partitioning** (`UsbProtection`): `tonebender-usb.json` is written to the DATA root right after partitioning. A drive is protected when any volume root (letterless ones included, via `MSFT_Partition.AccessPaths`) has the marker, has both `[IMAGE]\` and `capture-config.json` (drives made before the marker existed), or cannot be listed (fail closed; unformatted/RAW volumes are allowed). The builder tab greys them out and `PartitionDriveAsync` re-checks right before erasing. There is deliberately no unlock in the GUI — the user formats DATA in Explorer. **Installer Deploy must keep accepting protected drives** (it only rewrites WININST). Don't put the marker on WINPE / WININST: robocopy `/MIR` purges it.
+- **Never match a USB by disk number alone** — Windows reuses numbers after a swap. Compare with `UsbDriveInfo.IsSameDevice` (number + PNPDeviceID + size), and call `EnsureVolumeOnDriveAsync` right before any `/MIR` that follows a long-running step.
 - **Fixed disks (Portable SSD) need split partition+format**: diskpart partitions, but PowerShell `Format-Volume` formats (4Kn / 512e sector handling).
 - **DISM mount dir must be local NTFS** — `WindowsImageService` mounts under `%TEMP%\_drvmount_*`, never on USB.
 - **robocopy destination must NOT be quoted**: `"P:\"` parses `\"` as escaped quote and breaks args. Use `P:\` bare.

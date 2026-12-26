@@ -574,13 +574,6 @@ public partial class ImagePrepViewModel : ObservableObject
             new() { Description = "自動ログオン (DefaultPassword)", IsEnabled = true, Command = "reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\" /v DefaultPassword /t REG_SZ /d \"\" /f" },
             new() { Description = "test ユーザー削除", IsEnabled = true, Command = "net user test /delete" },
             new() { Description = "タスク無効化 (Pre-staged app cleanup)", IsEnabled = true, Command = "schtasks /change /disable /tn \"\\Microsoft\\Windows\\AppxDeploymentClient\\Pre-staged app cleanup\" >nul 2>&1" },
-            new() { Description = "Consumer Features 無効化", IsEnabled = true, Command = "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent\" /v DisableWindowsConsumerFeatures /t REG_DWORD /d 1 /f" },
-            new() { Description = "Store 自動更新無効化 (Policy)", IsEnabled = true, Command = "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsStore\" /v AutoDownload /t REG_DWORD /d 2 /f" },
-            new() { Description = "Store 自動ダウンロード無効化", IsEnabled = true, Command = "reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsStore\\WindowsUpdate\" /v AutoDownload /t REG_DWORD /d 5 /f" },
-            new() { Description = "Store OS アップグレード無効化", IsEnabled = true, Command = "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\WindowsStore\" /v DisableOSUpgrade /t REG_DWORD /d 1 /f" },
-            new() { Description = "日本語キーボード (LayerDriver JPN)", IsEnabled = true, Command = "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\i8042prt\\Parameters\" /v \"LayerDriver JPN\" /t REG_SZ /d \"kbd106.dll\" /f" },
-            new() { Description = "日本語キーボード (OverrideKeyboardSubtype)", IsEnabled = true, Command = "reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\i8042prt\\Parameters\" /v \"OverrideKeyboardSubtype\" /t REG_DWORD /d 2 /f" },
-            new() { Description = "再起動", IsEnabled = true, Command = "shutdown /r /t 3" },
         ];
     }
 }

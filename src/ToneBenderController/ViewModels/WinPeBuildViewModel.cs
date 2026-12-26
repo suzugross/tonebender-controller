@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
@@ -123,11 +124,24 @@ public partial class WinPeBuildViewModel : ObservableObject
 
     // ── USB Drive commands ──
 
+    // A disabled ComboBoxItem can still be picked with the keyboard. Undo it after the
+    // ComboBox has finished its own update, otherwise it keeps displaying the drive.
+    partial void OnSelectedDriveChanged(UsbDriveInfo? value)
+    {
+        if (value is not { IsProtected: true }) return;
+
+        Dispatcher.CurrentDispatcher.BeginInvoke(() =>
+        {
+            if (SelectedDrive is { IsProtected: true })
+                SelectedDrive = null;
+        });
+    }
+
     [RelayCommand]
     private async Task RefreshDrivesAsync()
     {
-        UsbDrives.Clear();
         var drives = await _diskService.GetUsbDrivesAsync();
+        UsbDrives.Clear();
         foreach (var drive in drives)
             UsbDrives.Add(drive);
     }

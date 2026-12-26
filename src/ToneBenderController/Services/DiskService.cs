@@ -50,7 +50,9 @@ public class DiskService : IDiskService
                     DiskNumber = diskNumber,
                     FriendlyName = disk["Model"]?.ToString() ?? "Unknown USB Drive",
                     SizeBytes = sizeBytes,
-                    IsFixedDisk = mediaType.Contains("fixed") || mediaType.Contains("external")
+                    IsFixedDisk = mediaType.Contains("fixed") || mediaType.Contains("external"),
+                    PnpDeviceId = disk["PNPDeviceID"]?.ToString() ?? "",
+                    ProtectionReason = GetProtectionReason(diskNumber)
                 });
             }
 
@@ -86,8 +88,11 @@ public class DiskService : IDiskService
     }
 
     public async Task<UsbPartitionResult> PartitionDriveAsync(
-        int diskNumber, UsbPartitionConfig config, bool isFixedDisk = false, IProgress<string>? progress = null)
+        UsbDriveInfo drive, UsbPartitionConfig config, IProgress<string>? progress = null)
     {
+        int diskNumber = drive.DiskNumber;
+        bool isFixedDisk = drive.IsFixedDisk;
+
         // Safety: refuse disk 0
         if (diskNumber == 0)
             throw new InvalidOperationException("Cannot partition system disk (Disk 0).");
@@ -96,6 +101,16 @@ public class DiskService : IDiskService
         if (config.IncludeWinInst && config.WinInstSizeMB is < 512 or > 32768)
             throw new ArgumentOutOfRangeException(nameof(config),
                 "WININST size must be between 512 and 32768 MB (FAT32 format limit).");
+
+        // Safety: re-read the hardware right before erasing. The caller's entry may be
+        // stale — disk numbers are reused, so a swapped drive can sit at the same number.
+        var current = (await GetUsbDrivesAsync()).FirstOrDefault(d => d.IsSameDevice(drive))
+            ?? throw new InvalidOperationException(
+                $"{drive} is no longer connected or was replaced by another drive. Please refresh.");
+        if (current.IsProtected)
+            throw new InvalidOperationException(
+                $"{current} is protected ({current.ProtectionReason}) and will not be erased.\n\n" +
+                UsbProtection.ReleaseHint);
 
         progress?.Report("Finding available drive letters...");
         var usedLetters = new HashSet<char>(
@@ -195,6 +210,72 @@ public class DiskService : IDiskService
     }
 
     // ── Private helpers ──────────────────────────────────────────
+
+    /// <summary>Inspect every volume on the disk, including those without a drive letter.</summary>
+    private static string? GetProtectionReason(int diskNumber)
+    {
+        try
+        {
+            foreach (string root in GetVolumeRoots(diskNumber))
+            {
+                if (UsbProtection.InspectVolume(root) is { } reason)
+                    return reason;
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException)
+        {
+            return "contents could not be verified"; // fail closed
+        }
+    }
+
+    private static HashSet<string> GetVolumeRoots(int diskNumber)
+    {
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Storage API: also reports volume GUID paths for partitions without a letter.
+        using var searcher = new ManagementObjectSearcher(
+            @"root\Microsoft\Windows\Storage",
+            $"SELECT AccessPaths FROM MSFT_Partition WHERE DiskNumber = {diskNumber}");
+        foreach (ManagementObject partition in searcher.Get())
+        {
+            if (partition["AccessPaths"] is not string[] { Length: > 0 } paths) continue;
+            roots.Add(paths.FirstOrDefault(p => p.StartsWith(@"\\?\Volume")) ?? paths[0]);
+        }
+
+        // Lettered volumes via Win32, in case the Storage API does not list the partition.
+        foreach (var (letter, _) in GetLetteredVolumes(diskNumber))
+            roots.Add($@"{letter}:\");
+
+        return roots;
+    }
+
+    private static List<(char Letter, string Label)> GetLetteredVolumes(int diskNumber)
+    {
+        var volumes = new List<(char, string)>();
+
+        using var partSearcher = new ManagementObjectSearcher(
+            $"SELECT DeviceID FROM Win32_DiskPartition WHERE DiskIndex = {diskNumber}");
+
+        foreach (ManagementObject partition in partSearcher.Get())
+        {
+            string deviceId = partition["DeviceID"]?.ToString() ?? "";
+            if (deviceId.Length == 0) continue;
+
+            using var logicalSearcher = new ManagementObjectSearcher(
+                $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{deviceId}'}} " +
+                "WHERE AssocClass = Win32_LogicalDiskToPartition");
+
+            foreach (ManagementObject logical in logicalSearcher.Get())
+            {
+                string name = logical["Name"]?.ToString() ?? "";   // e.g. "Q:"
+                if (name.Length >= 1)
+                    volumes.Add((name[0], logical["VolumeName"]?.ToString() ?? ""));
+            }
+        }
+
+        return volumes;
+    }
 
     private static bool HasDiskpartError(string output)
     {
@@ -374,6 +455,9 @@ public class DiskService : IDiskService
     {
         string root = $"{dataLetter}:\\";
 
+        // First: mark the drive so this tool never erases it again.
+        UsbProtection.WriteMarker(root);
+
         // Create [IMAGE] directory — ToneBender scans for this
         string imageDir = Path.Combine(root, "[IMAGE]");
         Directory.CreateDirectory(imageDir);
@@ -468,31 +552,25 @@ public class DiskService : IDiskService
     {
         return await Task.Run(() =>
         {
-            using var partSearcher = new ManagementObjectSearcher(
-                $"SELECT DeviceID FROM Win32_DiskPartition WHERE DiskIndex = {diskNumber}");
-
-            foreach (ManagementObject partition in partSearcher.Get())
+            foreach (var (letter, label) in GetLetteredVolumes(diskNumber))
             {
-                string deviceId = partition["DeviceID"]?.ToString() ?? "";
-                if (deviceId.Length == 0) continue;
-
-                using var logicalSearcher = new ManagementObjectSearcher(
-                    $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{deviceId}'}} " +
-                    "WHERE AssocClass = Win32_LogicalDiskToPartition");
-
-                foreach (ManagementObject logical in logicalSearcher.Get())
-                {
-                    string name = logical["Name"]?.ToString() ?? "";   // e.g. "Q:"
-                    string label = logical["VolumeName"]?.ToString() ?? "";
-
-                    if (name.Length >= 1 &&
-                        string.Equals(label, volumeLabel, StringComparison.OrdinalIgnoreCase))
-                        return (char?)name[0];
-                }
+                if (string.Equals(label, volumeLabel, StringComparison.OrdinalIgnoreCase))
+                    return (char?)letter;
             }
 
             return (char?)null;
         });
+    }
+
+    public async Task EnsureVolumeOnDriveAsync(UsbDriveInfo drive, char driveLetter, string volumeLabel)
+    {
+        bool connected = (await GetUsbDrivesAsync()).Any(d => d.IsSameDevice(drive));
+        char? letter = connected ? await FindVolumeLetterAsync(drive.DiskNumber, volumeLabel) : null;
+
+        if (letter != driveLetter)
+            throw new InvalidOperationException(
+                $"{volumeLabel} ({driveLetter}:) is no longer on {drive}. " +
+                "The drive was disconnected or replaced — nothing was copied.");
     }
 
     // ── P/Invoke ─────────────────────────────────────────────────

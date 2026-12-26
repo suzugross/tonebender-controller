@@ -107,7 +107,19 @@
                 <ComboBox Grid.Column="0"
                           ItemsSource="{Binding UsbDrives}"
                           SelectedItem="{Binding SelectedDrive}"
-                          Style="{StaticResource FormComboBoxStyle}" />
+                          DisplayMemberPath="PartitionTargetLabel"
+                          Style="{StaticResource FormComboBoxStyle}">
+                    <ComboBox.ItemContainerStyle>
+                        <Style TargetType="ComboBoxItem"
+                               BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsProtected}" Value="True">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ComboBox.ItemContainerStyle>
+                </ComboBox>
                 <Button Grid.Column="1"
                         Command="{Binding RefreshDrivesCommand}"
                         Background="{StaticResource BrWinPeBtn}"
@@ -117,6 +129,10 @@
                                Foreground="White" />
                 </Button>
             </Grid>
+            <TextBlock Text="Protected drives (created by this tool) cannot be selected. To reuse one, format its DATA volume in Explorer, then click Refresh."
+                       FontFamily="Segoe UI" FontSize="11" FontStyle="Italic"
+                       Foreground="{StaticResource BrTextGray}"
+                       TextWrapping="Wrap" Margin="0,0,0,8" />
 
             <Border Background="White" BorderBrush="{StaticResource BrBorder}"
                     BorderThickness="1" Padding="12,10">

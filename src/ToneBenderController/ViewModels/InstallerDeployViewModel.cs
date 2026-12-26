@@ -91,8 +91,8 @@ public partial class InstallerDeployViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshDrivesAsync()
     {
-        UsbDrives.Clear();
         var drives = await _diskService.GetUsbDrivesAsync();
+        UsbDrives.Clear();
         foreach (var drive in drives)
             UsbDrives.Add(drive);
     }

@@ -241,18 +241,14 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var currentDrives = await _diskService.GetUsbDrivesAsync();
-        if (!currentDrives.Any(d => d.DiskNumber == vm.SelectedDrive.DiskNumber))
-        {
-            StatusText = "Selected drive is no longer connected. Please refresh.";
-            return;
-        }
+        var targetDrive = vm.SelectedDrive;
+        if (!await ValidatePartitionTargetAsync(targetDrive)) return;
 
         if (!ValidateWinInstSize(vm)) return;
 
         long requiredBytes = ((long)vm.WinPeSizeMB
             + (vm.IncludeWinInst ? vm.WinInstSizeMB : 0) + 1024) * 1024 * 1024;
-        if (vm.SelectedDrive.SizeBytes < requiredBytes)
+        if (targetDrive.SizeBytes < requiredBytes)
         {
             StatusText = $"Drive too small. Need at least {requiredBytes / (1024 * 1024 * 1024)} GB.";
             return;
@@ -272,8 +268,8 @@ public partial class MainViewModel : ObservableObject
         string mediaDir = Path.Combine(workDir, "media");
 
         var result = MessageBox.Show(
-            $"WARNING: All data on Disk {vm.SelectedDrive.DiskNumber} " +
-            $"({vm.SelectedDrive.FriendlyName}, {vm.SelectedDrive.DisplaySize}) " +
+            $"WARNING: All data on Disk {targetDrive.DiskNumber} " +
+            $"({targetDrive.FriendlyName}, {targetDrive.DisplaySize}) " +
             $"will be permanently erased.\n\n" +
             $"Pipeline:\n" +
             $"  1. Partition USB drive\n" +
@@ -305,7 +301,7 @@ public partial class MainViewModel : ObservableObject
             // ── Phase 1: Partition USB ──
             StatusText = "[1/3] Partitioning USB drive...";
             var partResult = await _diskService.PartitionDriveAsync(
-                vm.SelectedDrive.DiskNumber, config, vm.SelectedDrive.IsFixedDisk, progress);
+                targetDrive, config, progress);
 
             if (!partResult.Success)
             {
@@ -346,6 +342,8 @@ public partial class MainViewModel : ObservableObject
 
             // ── Phase 3: Deploy WinPE to USB ──
             StatusText = "[3/3] Deploying WinPE to USB...";
+            await _diskService.EnsureVolumeOnDriveAsync(
+                targetDrive, partResult.WinPeLetter, "WINPE");
             await _diskService.DeployWinPeAsync(
                 mediaDir, partResult.WinPeLetter, progress);
 
@@ -368,6 +366,11 @@ public partial class MainViewModel : ObservableObject
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
+        finally
+        {
+            // The drive is protected from here on — reflect that in the list.
+            await vm.RefreshDrivesCommand.ExecuteAsync(null);
+        }
     }
 
     private async Task RunPartitionOnlyAsync(WinPeBuildViewModel vm)
@@ -378,26 +381,22 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var currentDrives = await _diskService.GetUsbDrivesAsync();
-        if (!currentDrives.Any(d => d.DiskNumber == vm.SelectedDrive.DiskNumber))
-        {
-            StatusText = "Selected drive is no longer connected. Please refresh.";
-            return;
-        }
+        var targetDrive = vm.SelectedDrive;
+        if (!await ValidatePartitionTargetAsync(targetDrive)) return;
 
         if (!ValidateWinInstSize(vm)) return;
 
         long requiredBytes = ((long)vm.WinPeSizeMB
             + (vm.IncludeWinInst ? vm.WinInstSizeMB : 0) + 1024) * 1024 * 1024;
-        if (vm.SelectedDrive.SizeBytes < requiredBytes)
+        if (targetDrive.SizeBytes < requiredBytes)
         {
             StatusText = $"Drive too small. Need at least {requiredBytes / (1024 * 1024 * 1024)} GB.";
             return;
         }
 
         var result = MessageBox.Show(
-            $"WARNING: All data on Disk {vm.SelectedDrive.DiskNumber} " +
-            $"({vm.SelectedDrive.FriendlyName}, {vm.SelectedDrive.DisplaySize}) " +
+            $"WARNING: All data on Disk {targetDrive.DiskNumber} " +
+            $"({targetDrive.FriendlyName}, {targetDrive.DisplaySize}) " +
             $"will be permanently erased.\n\n" +
             $"Partition layout:\n" +
             $"  WINPE (FAT32): {vm.WinPeSizeMB} MB\n" +
@@ -425,7 +424,7 @@ public partial class MainViewModel : ObservableObject
         {
             StatusText = "Partitioning USB drive...";
             var partResult = await _diskService.PartitionDriveAsync(
-                vm.SelectedDrive.DiskNumber, config, vm.SelectedDrive.IsFixedDisk, progress);
+                targetDrive, config, progress);
 
             if (!partResult.Success)
             {
@@ -456,6 +455,11 @@ public partial class MainViewModel : ObservableObject
                 "Partitioning Error",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
+        }
+        finally
+        {
+            // The drive is protected from here on — reflect that in the list.
+            await vm.RefreshDrivesCommand.ExecuteAsync(null);
         }
     }
 
@@ -752,20 +756,21 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        var targetDrive = vm.SelectedDrive;
         var currentDrives = await _diskService.GetUsbDrivesAsync();
-        if (!currentDrives.Any(d => d.DiskNumber == vm.SelectedDrive.DiskNumber))
+        if (!currentDrives.Any(d => d.IsSameDevice(targetDrive)))
         {
-            StatusText = "Selected drive is no longer connected. Please refresh.";
+            StatusText = "Selected drive was disconnected or replaced. Please refresh.";
             return;
         }
 
         char? winInstLetter = await _diskService.FindVolumeLetterAsync(
-            vm.SelectedDrive.DiskNumber, "WININST");
+            targetDrive.DiskNumber, "WININST");
         if (winInstLetter is null)
         {
             StatusText = "No WININST partition found on the selected drive.";
             MessageBox.Show(
-                $"No WININST volume was found on Disk {vm.SelectedDrive.DiskNumber}.\n\n" +
+                $"No WININST volume was found on Disk {targetDrive.DiskNumber}.\n\n" +
                 $"Create it first on the WinPE USB Builder tab — run \"Partition USB only\" " +
                 $"(or the full pipeline) with the WININST (FAT32) option enabled.",
                 "WININST Not Found",
@@ -800,7 +805,7 @@ public partial class MainViewModel : ObservableObject
 
         var result = MessageBox.Show(
             $"Deploy Windows installer to WININST ({winInstLetter}:) on " +
-            $"Disk {vm.SelectedDrive.DiskNumber} ({vm.SelectedDrive.FriendlyName}):\n" +
+            $"Disk {targetDrive.DiskNumber} ({targetDrive.FriendlyName}):\n" +
             $"  ISO:      {vm.InstallerIsoPath}\n" +
             $"  Staging:  {staging}\n" +
             driverLine +
@@ -977,6 +982,7 @@ public partial class MainViewModel : ObservableObject
                     $"{winInstDrive.TotalSize / (1024 * 1024)} MB.");
 
             vm.ReportExternalProgress($"Deploying installer to {winInstLetter}:\\...", "info", 80);
+            await _diskService.EnsureVolumeOnDriveAsync(targetDrive, winInstLetter.Value, "WININST");
             await _diskService.DeployDirectoryAsync(staging, winInstLetter.Value, progress);
 
             vm.ReportExternalProgress("Installer deployed.", "success", 100);
@@ -1016,6 +1022,34 @@ public partial class MainViewModel : ObservableObject
     // ─────────────────────────────────────────────────────────────────
     // Shared helpers
     // ─────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Refuse a swapped or protected drive before asking for confirmation.
+    /// DiskService.PartitionDriveAsync repeats both checks right before erasing.
+    /// </summary>
+    private async Task<bool> ValidatePartitionTargetAsync(UsbDriveInfo target)
+    {
+        var current = (await _diskService.GetUsbDrivesAsync())
+            .FirstOrDefault(d => d.IsSameDevice(target));
+        if (current is null)
+        {
+            StatusText = "Selected drive was disconnected or replaced. Please refresh.";
+            return false;
+        }
+
+        if (current.IsProtected)
+        {
+            StatusText = "Selected drive is protected and cannot be partitioned.";
+            MessageBox.Show(
+                $"{current} is protected ({current.ProtectionReason}).\n\n" +
+                UsbProtection.ReleaseHint,
+                "Protected USB Drive",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return false;
+        }
+        return true;
+    }
 
     /// <summary>FAT32 cannot be natively formatted above 32 GB.</summary>
     private bool ValidateWinInstSize(WinPeBuildViewModel vm)
