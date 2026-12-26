@@ -90,7 +90,7 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 
 ## Technology Stack
 
-- C# / .NET 8 WPF (CommunityToolkit.Mvvm, Microsoft.PowerShell.SDK, System.Management)
+- C# / .NET 8 WPF (CommunityToolkit.Mvvm, System.Management). No PowerShell SDK — the engine runs in an external `powershell.exe`
 - PowerShell 5.1 (Windows built-in, no external modules)
 - Windows ADK + WinPE add-on (DISM, copype.cmd, MakeWinPEMedia.cmd, oscdimg)
 
@@ -128,6 +128,10 @@ Drive-root paths are refused for `BuildOnly` (the engine clears the target dir v
 ```powershell
 # GUI (preferred — Visual Studio or `dotnet run`):
 dotnet run --project src/ToneBenderController/ToneBenderController.csproj
+
+# Publish: single compressed exe, .NET runtime included (settings live in the csproj).
+# The exe looks for tonebender.ps1 in its own folder, then upwards — keep it inside the repo.
+dotnet publish src/ToneBenderController -c Release -o publish
 
 # PowerShell engine direct (must run as Administrator):
 .\tonebender.ps1 -ProfilePath ".\Profiles\default.json"

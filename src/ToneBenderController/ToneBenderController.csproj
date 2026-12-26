@@ -10,10 +10,22 @@
     <ApplicationIcon>..\..\ico\tonebender_256x256.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!-- "dotnet publish" produces a single exe with the .NET runtime included. -->
+  <PropertyGroup>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSelfContained>true</PublishSelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <!-- Compression is only allowed for self-contained output. -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true' and '$(SelfContained)' != 'false'">
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
-    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.4.7" />
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 
